@@ -24,8 +24,8 @@ if (!$grupo) {
 
   <p class="gc-hint">
     Escala <strong>0–10</strong> · Mínimo aprobatorio <strong><?php echo ACADEMICO_NOTA_MINIMA; ?></strong>.
-    Tras la migración puede confirmar la fase del grupo y cargar promedios finales por CSV
-    (número de control + calificación). La captura por criterios sigue disponible abajo.
+    Confirme la fase del grupo y, si prefiere, cargue promedios por CSV (una columna por fase ya presentada).
+    Listening/Reading/… solo aparecen en grupos de <strong>inglés</strong>.
   </p>
 
   <div id="gc-fase-confirm" class="gc-fase-confirm" style="display:none;margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:8px;background:#fafafa;">
@@ -51,18 +51,20 @@ if (!$grupo) {
   </div>
 
   <details class="gc-csv-box" id="gc-csv-box" open style="margin:12px 0;padding:12px;border:1px solid #cfe2ff;border-radius:8px;background:#f8fbff;">
-    <summary><strong>Carga rápida CSV (promedio final)</strong> — ideal post-migración</summary>
+    <summary><strong>Carga rápida CSV (todas las fases)</strong> — ideal post-migración</summary>
     <p style="color:#555;margin:8px 0;">
-      Columnas: <code>numero_control,calificacion</code> (opcional: <code>observaciones</code>).
-      Use una fila por alumno. Puede subir todas las fases ya presentadas eligiendo cada parcial arriba.
+      Formato recomendado: <code>numero_control</code> y <strong>una columna por cada fase presentada</strong>
+      (ej. <code>numero_control,WINDOWS,INTERNET,WORD,EXCEL,POWERPOINT,GOOGLE WORKSPACE</code>).
+      Una fila por alumno: <code>14013,7,8,7,9,10,8.5</code>.
+      También se acepta el formato de una sola fase: <code>numero_control,calificacion</code>.
     </p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-      <a class="secondary" id="gc-csv-plantilla" href="#">Descargar plantilla CSV</a>
+      <a class="secondary" id="gc-csv-plantilla" href="#">Descargar plantilla CSV (multi-fase)</a>
       <input type="file" id="gc-csv-file" accept=".csv,text/csv" style="max-width:260px;">
       <button type="button" class="primary" id="btn-gc-csv-import">Importar CSV</button>
     </div>
     <label for="gc-csv-text" style="display:block;margin-top:6px;">O pegue el CSV aquí</label>
-    <textarea id="gc-csv-text" rows="5" style="width:100%;font-family:monospace;" placeholder="numero_control,calificacion&#10;12345,8.5&#10;12346,7"></textarea>
+    <textarea id="gc-csv-text" rows="5" style="width:100%;font-family:monospace;" placeholder="numero_control,WINDOWS,INTERNET,WORD&#10;14013,7,8,9&#10;14000,8.5,7,10"></textarea>
     <ul id="gc-csv-errores" style="color:#a00;margin:8px 0 0;padding-left:18px;"></ul>
   </details>
 
@@ -70,12 +72,15 @@ if (!$grupo) {
   <div id="gc-msg" class="catalog-alert" style="display:none;"></div>
 
   <details class="gc-rubrica-box" id="gc-rubrica-box" open>
-    <summary><strong>Ponderación del parcial</strong> (suma 100%)</summary>
+    <summary><strong>Ponderación del parcial</strong> (solo inglés — suma 100%)</summary>
     <div id="gc-rubrica" class="gc-rubrica-grid"></div>
     <button type="button" class="secondary" id="btn-gc-rubrica" style="margin-top:8px;">Guardar ponderación</button>
   </details>
 
   <div class="gc-table-wrap">
+    <div class="gc-table-actions" style="display:flex;justify-content:flex-end;margin:8px 0;">
+      <button type="button" class="primary" id="btn-gc-guardar-todo-2">Guardar todas</button>
+    </div>
     <table class="gc-table" id="gc-table">
       <thead>
         <tr id="gc-thead-row">
@@ -97,6 +102,7 @@ if (!$grupo) {
   let rubrica = [];
   let labels = {};
   let idFase = 0;
+  let esIngles = false;
 
   const msg = document.getElementById('gc-msg');
   function show(t, ok) {
@@ -105,9 +111,18 @@ if (!$grupo) {
     msg.textContent = t;
   }
 
+  function applyModoIngles() {
+    const box = document.getElementById('gc-rubrica-box');
+    if (!box) return;
+    box.style.display = esIngles ? '' : 'none';
+    if (!esIngles) box.open = false;
+  }
+
   function renderRubrica() {
+    applyModoIngles();
     const box = document.getElementById('gc-rubrica');
     box.innerHTML = '';
+    if (!esIngles) return;
     rubrica.forEach((c, i) => {
       const div = document.createElement('div');
       div.className = 'gc-rub-item';
@@ -119,6 +134,9 @@ if (!$grupo) {
   }
 
   function leerRubrica() {
+    if (!esIngles) {
+      return [{ codigo: 'promedio', peso_pct: 100, obligatorio: true }];
+    }
     return rubrica.map((c, i) => {
       const inp = document.querySelector('#gc-rubrica input[data-idx="' + i + '"]');
       return { codigo: c.codigo, peso_pct: parseFloat(inp?.value || 0), obligatorio: !!c.obligatorio };
@@ -126,6 +144,11 @@ if (!$grupo) {
   }
 
   function calcPromedio(notas) {
+    if (!esIngles) {
+      const v = notas.promedio;
+      if (v === '' || v === null || v === undefined) return null;
+      return Math.round(parseFloat(v) * 100) / 100;
+    }
     let suma = 0, peso = 0;
     rubrica.forEach((c) => {
       const v = notas[c.codigo];
@@ -152,15 +175,15 @@ if (!$grupo) {
       th.textContent = labels[c.codigo] || c.codigo;
       thead.appendChild(th);
     });
-    ['Prom.', ''].forEach((t) => {
+    if (esIngles) {
       const th = document.createElement('th');
-      th.textContent = t;
+      th.textContent = 'Prom.';
       thead.appendChild(th);
-    });
+    }
 
     tbody.innerHTML = '';
     if (!alumnos.length) {
-      tbody.innerHTML = '<tr><td colspan="' + (rubrica.length + 4) + '">Sin alumnos activos en el grupo.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + (rubrica.length + 3) + '">Sin alumnos activos en el grupo.</td></tr>';
       return;
     }
     alumnos.forEach((a) => {
@@ -168,19 +191,28 @@ if (!$grupo) {
       if (a.en_riesgo_academico == 1) tr.className = 'gc-row--riesgo';
       let html = '<td>' + escapeHtml(a.nombre_completo) + '</td><td>' + escapeHtml(a.numero_control || '') + '</td>';
       rubrica.forEach((c) => {
-        const v = a.notas && a.notas[c.codigo] !== undefined ? a.notas[c.codigo] : '';
-        html += '<td><input type="number" min="1" max="10" step="0.1" class="gc-nota" data-alumno="' + a.id_alumno + '" data-cod="' + c.codigo + '" value="' + v + '"></td>';
+        let v = '';
+        if (a.notas && a.notas[c.codigo] !== undefined && a.notas[c.codigo] !== null) {
+          v = a.notas[c.codigo];
+        } else if (!esIngles && c.codigo === 'promedio' && a.promedio != null) {
+          v = a.promedio;
+        } else if (!esIngles && a.notas && a.notas.csv_promedio != null) {
+          v = a.notas.csv_promedio;
+        }
+        html += '<td><input type="number" min="0" max="10" step="0.1" class="gc-nota" data-alumno="' + a.id_alumno + '" data-cod="' + c.codigo + '" value="' + v + '"></td>';
       });
-      const prom = a.promedio != null ? a.promedio : '';
-      const badge = a.aprobado == 1 ? 'gc-ok' : (a.aprobado == 0 ? 'gc-fail' : '');
-      html += '<td class="gc-prom ' + badge + '" data-prom="' + a.id_alumno + '">' + prom + '</td>';
-      html += '<td><button type="button" class="btn-icon-only btn-icon-only--ok gc-save-one" data-alumno="' + a.id_alumno + '" title="Guardar"><i class="fas fa-save"></i></button></td>';
+      if (esIngles) {
+        const prom = a.promedio != null ? a.promedio : '';
+        const badge = a.aprobado == 1 ? 'gc-ok' : (a.aprobado == 0 ? 'gc-fail' : '');
+        html += '<td class="gc-prom ' + badge + '" data-prom="' + a.id_alumno + '">' + prom + '</td>';
+      }
       tr.innerHTML = html;
       tbody.appendChild(tr);
     });
 
     tbody.querySelectorAll('.gc-nota').forEach((inp) => {
       inp.addEventListener('input', () => {
+        if (!esIngles) return;
         const idA = inp.dataset.alumno;
         const notas = {};
         tbody.querySelectorAll('.gc-nota[data-alumno="' + idA + '"]').forEach((n) => {
@@ -193,10 +225,6 @@ if (!$grupo) {
           cell.className = 'gc-prom' + (p !== null && p >= <?php echo ACADEMICO_NOTA_MINIMA; ?> ? ' gc-ok' : (p !== null ? ' gc-fail' : ''));
         }
       });
-    });
-
-    tbody.querySelectorAll('.gc-save-one').forEach((btn) => {
-      btn.onclick = () => guardarAlumno(parseInt(btn.dataset.alumno, 10));
     });
   }
 
@@ -212,18 +240,6 @@ if (!$grupo) {
       if (n.value !== '') notas[n.dataset.cod] = n.value;
     });
     return notas;
-  }
-
-  async function guardarAlumno(idAlumno) {
-    const fd = new FormData();
-    fd.append('action', 'guardar_alumno');
-    fd.append('id_fase', idFase);
-    fd.append('id_alumno', idAlumno);
-    fd.append('notas', JSON.stringify(notasDeAlumno(idAlumno)));
-    const r = await fetch(api, { method: 'POST', body: fd });
-    const d = await r.json();
-    show(d.message, d.status === 'ok');
-    return d.status === 'ok';
   }
 
   function renderFaseConfirm(d) {
@@ -263,7 +279,26 @@ if (!$grupo) {
 
   function syncPlantillaHref() {
     const a = document.getElementById('gc-csv-plantilla');
-    a.href = api + '&action=csv_plantilla&id_fase=' + idFase;
+    a.href = api + '&action=csv_plantilla_multifase';
+  }
+
+  function applyPayload(d) {
+    esIngles = !!d.es_ingles;
+    labels = d.criterios_labels || {};
+    rubrica = d.rubrica || [];
+    if (!esIngles && (!rubrica.length || rubrica.some((c) => ['listening','reading','writing','speaking','grammar','vocabulary'].includes(c.codigo)))) {
+      rubrica = [{ codigo: 'promedio', peso_pct: 100, obligatorio: true }];
+    }
+    idFase = d.id_fase;
+    renderFaseConfirm(d);
+    renderRubrica();
+    renderTabla(d.alumnos || []);
+    syncPlantillaHref();
+    const pos = d.posicion || {};
+    const posEl = document.getElementById('gc-posicion');
+    posEl.style.display = 'block';
+    posEl.textContent = 'Sesiones lectivas: ' + (pos.semanas_lectivas || 0) +
+      ' · Semana ' + (pos.semana_parcial || 1) + '/4 del parcial en curso (calendario).';
   }
 
   async function cargar() {
@@ -271,20 +306,7 @@ if (!$grupo) {
     const r = await fetch(api + '&action=cargar&id_fase=' + idFase);
     const d = await r.json();
     if (d.status !== 'ok') { show(d.message || 'Error', false); return; }
-
-    labels = d.criterios_labels || {};
-    rubrica = d.rubrica || [];
-    idFase = d.id_fase;
-    renderFaseConfirm(d);
-    renderRubrica();
-    renderTabla(d.alumnos || []);
-    syncPlantillaHref();
-
-    const pos = d.posicion || {};
-    const posEl = document.getElementById('gc-posicion');
-    posEl.style.display = 'block';
-    posEl.textContent = 'Sesiones lectivas: ' + (pos.semanas_lectivas || 0) +
-      ' · Semana ' + (pos.semana_parcial || 1) + '/4 del parcial en curso (calendario).';
+    applyPayload(d);
     msg.style.display = 'none';
   }
 
@@ -301,17 +323,7 @@ if (!$grupo) {
       if (f.id_fase === d.id_fase) o.selected = true;
       sel.appendChild(o);
     });
-    labels = d.criterios_labels || {};
-    rubrica = d.rubrica || [];
-    idFase = d.id_fase;
-    renderFaseConfirm(d);
-    renderRubrica();
-    renderTabla(d.alumnos || []);
-    syncPlantillaHref();
-    const pos = d.posicion || {};
-    document.getElementById('gc-posicion').style.display = 'block';
-    document.getElementById('gc-posicion').textContent =
-      'Sesiones lectivas: ' + (pos.semanas_lectivas || 0) + ' · Semana ' + (pos.semana_parcial || 1) + '/4';
+    applyPayload(d);
   }
 
   document.getElementById('btn-gc-cargar').onclick = cargar;
@@ -352,6 +364,10 @@ if (!$grupo) {
   };
 
   document.getElementById('btn-gc-rubrica').onclick = async () => {
+    if (!esIngles) {
+      show('La ponderación por habilidades solo aplica a inglés.', false);
+      return;
+    }
     rubrica = leerRubrica();
     const fd = new FormData();
     fd.append('action', 'guardar_rubrica');
@@ -362,15 +378,21 @@ if (!$grupo) {
     show(d.message, d.status === 'ok');
   };
 
-  document.getElementById('btn-gc-guardar-todo').onclick = async () => {
+  async function guardarTodas() {
     rubrica = leerRubrica();
     const lote = [];
     document.querySelectorAll('#gc-tbody tr').forEach((tr) => {
       const inp = tr.querySelector('.gc-nota');
       if (!inp) return;
       const idA = parseInt(inp.dataset.alumno, 10);
-      lote.push({ id_alumno: idA, notas: notasDeAlumno(idA) });
+      const notas = notasDeAlumno(idA);
+      if (!Object.keys(notas).length) return;
+      lote.push({ id_alumno: idA, notas: notas });
     });
+    if (!lote.length) {
+      show('Capture al menos una calificación antes de guardar.', false);
+      return;
+    }
     const fd = new FormData();
     fd.append('action', 'guardar_lote');
     fd.append('id_fase', idFase);
@@ -379,7 +401,10 @@ if (!$grupo) {
     const d = await r.json();
     show(d.message, d.status === 'ok');
     if (d.status === 'ok') cargar();
-  };
+  }
+
+  document.getElementById('btn-gc-guardar-todo').onclick = guardarTodas;
+  document.getElementById('btn-gc-guardar-todo-2').onclick = guardarTodas;
 
   document.getElementById('gc-fase').addEventListener('change', () => {
     idFase = parseInt(document.getElementById('gc-fase').value, 10) || 0;
