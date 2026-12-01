@@ -573,10 +573,6 @@ function menu_cncm_secciones_compactas(): array
 
                     ['cap' => 'menu_grupos', 'seccion' => 'planeaciones', 'icon' => 'fa-file-alt', 'text' => 'Planeaciones', 'title' => 'Planeaciones', 'breadcrumb' => 'PLANEACIONES'],
 
-                    ['callback' => 'asistencia_puede_checada', 'seccion' => 'asistencia_checada', 'icon' => 'fa-fingerprint', 'text' => 'Registrar asistencia', 'title' => 'Registrar asistencia', 'breadcrumb' => 'REGISTRAR ASISTENCIA'],
-
-                    ['cap' => 'menu_examenes', 'flyout' => 'flyout-examenes', 'icon' => 'fa-file-alt', 'text' => 'Exámenes', 'title' => 'Generar exámenes', 'breadcrumb' => 'EXÁMENES'],
-
                     ['callback' => 'tutor_puede_usar', 'seccion' => 'tutor_chat', 'icon' => 'fa-robot', 'text' => 'Tutor IA', 'title' => 'Tutor Académico Institucional', 'breadcrumb' => 'TUTOR IA'],
 
                     ['seccion' => 'profesor_360_mis_resultados', 'icon' => 'fa-chart-pie', 'text' => 'Mi evaluación 360', 'title' => 'Evaluación 360', 'breadcrumb' => 'EVAL 360'],

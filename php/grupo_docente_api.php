@@ -22,42 +22,62 @@ if ($action === 'listar') {
         hay_json_response(['status' => 'error', 'message' => 'Grupo no válido']);
         exit;
     }
-    $st = $pdo->prepare(
-        'SELECT g.id_grupo, g.clave, g.codigo_area, g.es_extensivo, g.es_personalizado, e.nombre AS esp_nombre
-         FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
-         WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
-    );
-    $st->execute([$idGrupo, $idPlantel]);
-    $grupo = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$grupo) {
-        hay_json_response(['status' => 'error', 'message' => 'Grupo no encontrado']);
-        exit;
-    }
-    hay_json_response([
-        'status' => 'ok',
-        'grupo' => $grupo,
-        'docentes' => grupo_docente_listar_grupo($pdo, $idGrupo),
-        'profesores' => array_map(static function ($p) {
-            $lbl = trim($p['nombre_completo'] ?? '');
-            if (!empty($p['hay_areas'])) {
-                $lbl .= ' · ' . $p['hay_areas'];
+    try {
+        try {
+            $st = $pdo->prepare(
+                'SELECT g.id_grupo, g.clave, g.codigo_area, g.es_extensivo, g.es_personalizado, e.nombre AS esp_nombre
+                 FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
+                 WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
+            );
+            $st->execute([$idGrupo, $idPlantel]);
+            $grupo = $st->fetch(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            $st = $pdo->prepare(
+                'SELECT g.id_grupo, g.clave, e.nombre AS esp_nombre
+                 FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
+                 WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
+            );
+            $st->execute([$idGrupo, $idPlantel]);
+            $grupo = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+            if ($grupo) {
+                $grupo['codigo_area'] = '';
+                $grupo['es_extensivo'] = 0;
+                $grupo['es_personalizado'] = 0;
             }
+        }
+        if (!$grupo) {
+            hay_json_response(['status' => 'error', 'message' => 'Grupo no encontrado']);
+            exit;
+        }
+        hay_json_response([
+            'status' => 'ok',
+            'grupo' => $grupo,
+            'docentes' => grupo_docente_listar_grupo($pdo, $idGrupo),
+            'profesores' => array_map(static function ($p) {
+                $lbl = trim($p['nombre_completo'] ?? '');
+                if (!empty($p['hay_areas'])) {
+                    $lbl .= ' · ' . $p['hay_areas'];
+                }
 
-            return ['id' => (int) $p['id_usuario'], 'label' => $lbl];
-        }, grupo_docente_listar_profesores_plantel($pdo, $idPlantel)),
-        'materias_sugeridas' => grupo_docente_materias_sugeridas([
-            'codigo_area' => $grupo['codigo_area'] ?? '',
-            'es_personalizado' => (int) ($grupo['es_personalizado'] ?? 0),
-            'es_extensivo' => (int) ($grupo['es_extensivo'] ?? 0),
-            'clave' => $grupo['clave'] ?? '',
-        ]),
-        'multi_materia' => grupo_docente_requiere_multi_materia([
-            'codigo_area' => $grupo['codigo_area'] ?? '',
-            'es_personalizado' => (int) ($grupo['es_personalizado'] ?? 0),
-            'es_extensivo' => (int) ($grupo['es_extensivo'] ?? 0),
-            'clave' => $grupo['clave'] ?? '',
-        ]),
-    ]);
+                return ['id' => (int) $p['id_usuario'], 'label' => $lbl];
+            }, grupo_docente_listar_profesores_plantel($pdo, $idPlantel)),
+            'materias_sugeridas' => grupo_docente_materias_sugeridas([
+                'codigo_area' => $grupo['codigo_area'] ?? '',
+                'es_personalizado' => (int) ($grupo['es_personalizado'] ?? 0),
+                'es_extensivo' => (int) ($grupo['es_extensivo'] ?? 0),
+                'clave' => $grupo['clave'] ?? '',
+            ]),
+            'multi_materia' => grupo_docente_requiere_multi_materia([
+                'codigo_area' => $grupo['codigo_area'] ?? '',
+                'es_personalizado' => (int) ($grupo['es_personalizado'] ?? 0),
+                'es_extensivo' => (int) ($grupo['es_extensivo'] ?? 0),
+                'clave' => $grupo['clave'] ?? '',
+            ]),
+        ]);
+    } catch (Throwable $e) {
+        error_log('grupo_docente listar: ' . $e->getMessage());
+        hay_json_response(['status' => 'error', 'message' => 'No se pudo cargar docentes del grupo'], 500);
+    }
     exit;
 }
 
