@@ -89,6 +89,7 @@ $puedeGraduacion = function_exists('graduacion_puede_decidir') && graduacion_pue
 $puedeApertura = function_exists('grupo_apertura_puede_gestionar') && grupo_apertura_puede_gestionar();
 $puedeMoodle = function_exists('moodle_inscripcion_puede_gestionar') && moodle_inscripcion_puede_gestionar();
 $puedeDocentes = function_exists('grupo_docente_puede_gestionar') && grupo_docente_puede_gestionar();
+$puedeCredenciales = function_exists('credencial_puede_generar') && credencial_puede_generar();
 
 // Avance/graduación automática: proceso pesado; se ejecuta vía API/cron, no en cada carga de la vista.
 
@@ -274,6 +275,17 @@ $hasta = min($offset + $perPage, $totalGrupos);
                   <i class="fas fa-calendar-check"></i>
                 </button>
               <?php endif; ?>
+              <?php if ($puedeApertura): ?>
+                <button type="button" class="btn-icon-only btn-icon-only--edit btn-ajustar-fecha-grupo"
+                  title="Ajustar fecha de inicio"
+                  data-tip="Cambiar fecha de inicio (corrige adeudo tras migración)"
+                  aria-label="Ajustar fecha de inicio"
+                  data-id="<?php echo (int)$g['id_grupo']; ?>"
+                  data-fecha="<?php echo htmlspecialchars((string)$g['fecha_inicio'], ENT_QUOTES, 'UTF-8'); ?>"
+                  data-clave="<?php echo htmlspecialchars((string)$g['clave'], ENT_QUOTES, 'UTF-8'); ?>">
+                  <i class="fas fa-calendar-day"></i>
+                </button>
+              <?php endif; ?>
               <button type="button" class="btn-icon-only btn-icon-only--muted btn-lista-asistencia-pdf"
                 title="Imprimir lista de asistencia"
                 data-tip="Imprimir lista de asistencia (horizontal)"
@@ -282,6 +294,17 @@ $hasta = min($offset + $perPage, $totalGrupos);
                 data-clave="<?php echo htmlspecialchars((string)$g['clave'], ENT_QUOTES, 'UTF-8'); ?>">
                 <i class="fas fa-print"></i>
               </button>
+              <?php if ($puedeCredenciales && (int) ($g['total_alumnos'] ?? 0) > 0): ?>
+                <button type="button" class="btn-icon-only btn-icon-only--muted btn-credenciales-grupo-pdf"
+                  title="Credenciales del grupo"
+                  data-tip="Generar e imprimir credenciales de todos los alumnos activos del grupo"
+                  aria-label="Credenciales del grupo"
+                  data-id="<?php echo (int)$g['id_grupo']; ?>"
+                  data-clave="<?php echo htmlspecialchars((string)$g['clave'], ENT_QUOTES, 'UTF-8'); ?>"
+                  data-total="<?php echo (int) ($g['total_alumnos'] ?? 0); ?>">
+                  <i class="fas fa-id-card"></i>
+                </button>
+              <?php endif; ?>
               <?php if ($puedeAvance): ?>
                 <button type="button" class="btn-icon-only btn-icon-only--ok btn-avanzar-grupo"
                   title="Avanzar al siguiente parcial"
@@ -416,6 +439,50 @@ $hasta = min($offset + $perPage, $totalGrupos);
       url.searchParams.set('telefonos', incluirTelefonos ? '1' : '0');
       url.searchParams.set('filename', 'lista_' + clave);
       window.open(url.toString(), '_blank', 'noopener');
+    });
+  });
+
+  document.querySelectorAll('.btn-credenciales-grupo-pdf').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idGrupo = btn.dataset.id;
+      if (!idGrupo) return;
+      const clave = btn.dataset.clave || 'grupo';
+      const total = parseInt(btn.dataset.total || '0', 10) || 0;
+      const ok = window.confirm(
+        '¿Generar e imprimir las credenciales de los ' + total + ' alumno(s) activos del grupo ' + clave + '?\n\n'
+        + 'Se abrirá un PDF con frente y reverso de cada alumno (plantilla activa del plantel).'
+      );
+      if (!ok) return;
+      const url = new URL(<?php echo json_encode(hay_asset_url('php/credencial_pdf.php'), JSON_UNESCAPED_UNICODE); ?>, window.location.href);
+      url.searchParams.set('id_grupo', idGrupo);
+      window.open(url.toString(), '_blank', 'noopener');
+    });
+  });
+
+  document.querySelectorAll('.btn-ajustar-fecha-grupo').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idGrupo = btn.dataset.id;
+      if (!idGrupo) return;
+      const actual = btn.dataset.fecha || '';
+      const clave = btn.dataset.clave || 'grupo';
+      const nueva = window.prompt(
+        'Nueva fecha de inicio para ' + clave + ' (AAAA-MM-DD).\nActual: ' + actual + '\nEsto recalcula el adeudo de colegiatura.',
+        actual
+      );
+      if (nueva === null) return;
+      const motivo = window.prompt('Motivo del ajuste (opcional):', 'Ajuste tras migración') || '';
+      const fd = new FormData();
+      fd.append('action', 'ajustar_fecha');
+      fd.append('id_grupo', idGrupo);
+      fd.append('nueva_fecha', nueva.trim());
+      fd.append('motivo', motivo);
+      try {
+        const { data } = await hayFetchJson('php/grupo_apertura_api.php', { method: 'POST', body: fd });
+        alert(data.message || '');
+        if (data.status === 'ok') cargarSeccion('grupos');
+      } catch (e) {
+        alert(e.message || 'No se pudo ajustar la fecha');
+      }
     });
   });
 })();

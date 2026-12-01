@@ -102,32 +102,6 @@ try {
 }
 $pagosProductos = array_filter($pagos, static fn($p) => ($p['tipo'] ?? '') === 'producto');
 $certEstados = function_exists('certificacion_estados_etiquetas') ? certificacion_estados_etiquetas() : [];
-$kidsIds = ['ingles' => 0, 'computacion' => 0];
-try {
-    $kidsIds = combo_ids_kids($pdo);
-} catch (Throwable $e) {
-    // ignore
-}
-$gruposKidsIng = [];
-$gruposKidsComp = [];
-if ($kidsIds['ingles'] > 0) {
-    try {
-        $st = $pdo->prepare('SELECT id_grupo, clave FROM grupos WHERE id_plantel = ? AND id_especialidad = ? ORDER BY clave');
-        $st->execute([$idPlantel, $kidsIds['ingles']]);
-        $gruposKidsIng = $st->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Throwable $e) {
-        $gruposKidsIng = [];
-    }
-}
-if ($kidsIds['computacion'] > 0) {
-    try {
-        $st = $pdo->prepare('SELECT id_grupo, clave FROM grupos WHERE id_plantel = ? AND id_especialidad = ? ORDER BY clave');
-        $st->execute([$idPlantel, $kidsIds['computacion']]);
-        $gruposKidsComp = $st->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Throwable $e) {
-        $gruposKidsComp = [];
-    }
-}
 $todasEsp = [];
 try {
     $todasEsp = $pdo->query('SELECT id_especialidad, clave, nombre FROM especialidades WHERE activo = 1 ORDER BY nombre')->fetchAll(PDO::FETCH_ASSOC);
@@ -278,9 +252,13 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           rel="noopener"
           class="primary"
           style="display:block;box-sizing:border-box;margin-top:8px;width:100%;padding:10px;text-align:center;text-decoration:none;border-radius:8px;"
+          title="Abre el PDF de la credencial escolar (frente y reverso)"
         >
-          <i class="fas fa-id-card"></i> Generar / Imprimir credencial
+          <i class="fas fa-id-card"></i> Imprimir credencial escolar
         </a>
+        <p style="margin:6px 0 0;font-size:0.75rem;opacity:0.85;line-height:1.3;">
+          Credencial con foto y QR. Para imprimir todo un grupo, use el ícono de credencial en <strong>Grupos</strong>.
+        </p>
       <?php endif; ?>
       <?php if ($puedeCambioPlantel): ?>
         <button type="button" class="secondary" style="margin-top:8px; width:100%;" onclick="cargarSeccion('alumno_cambio_plantel', 'id_alumno=<?php echo (int)$id; ?>')">
@@ -292,8 +270,10 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           Restablecer contraseña portal (Cncm*<?php echo htmlspecialchars((string) $control); ?>)
         </button>
       <?php endif; ?>
-      <button type="button" style="margin-top:8px; width:100%;" id="btn-inscribir-esp-alumno">+ Especialidad / grupo</button>
-      <button type="button" style="margin-top:8px; width:100%;" id="btn-inscribir-kids-alumno">Inscripción infantil</button>
+      <button type="button" style="margin-top:8px; width:100%;" id="btn-inscribir-esp-alumno"
+        title="Agregar otra especialidad o grupo (incluye infantil ING-K / COMP-K)">
+        + Especialidad / grupo
+      </button>
       <?php if (function_exists('moodle_inscripcion_puede_gestionar') && moodle_inscripcion_puede_gestionar()): ?>
         <button type="button" class="secondary" style="margin-top:8px; width:100%;" id="btn-moodle-inscribir-alumno">
           <i class="fas fa-chalkboard"></i> Inscribir a curso Moodle
@@ -334,6 +314,7 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
       <button type="button" class="alumno-tab" data-tab="pagos">Historial de pagos</button>
       <button type="button" class="alumno-tab" data-tab="info">Información del alumno</button>
       <button type="button" class="alumno-tab" data-tab="cuentas">Cuentas digitales</button>
+      <button type="button" class="alumno-tab" data-tab="moodle">Moodle</button>
       <button type="button" class="alumno-tab" data-tab="asistencias">Asistencias</button>
       <button type="button" class="alumno-tab" data-tab="productos">Productos</button>
       <button type="button" class="alumno-tab" data-tab="notas">Notas</button>
@@ -717,6 +698,25 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
       </div>
     </div>
 
+    <div class="alumno-tabs__panel" id="tab-moodle">
+      <div id="alumno-moodle-panel" style="max-width:960px;">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px;">
+          <p style="color:#666; margin:0; flex:1 1 280px;">
+            Cursos Moodle del alumno (independiente de especialidades HAY). Puede activar nuevos o desactivar existentes.
+          </p>
+          <?php if (function_exists('moodle_inscripcion_puede_gestionar') && moodle_inscripcion_puede_gestionar()): ?>
+          <button type="button" class="primary" id="btn-moodle-tab-inscribir">
+            <i class="fas fa-plus"></i> Activar curso
+          </button>
+          <?php endif; ?>
+          <button type="button" class="secondary" id="btn-moodle-tab-refrescar">Actualizar</button>
+        </div>
+        <div id="alumno-moodle-msg" class="asist-checada-msg" style="display:none; margin-bottom:10px;"></div>
+        <div id="alumno-moodle-loading" style="padding:16px; color:#666;">Cargando cursos Moodle…</div>
+        <div id="alumno-moodle-content" style="display:none;"></div>
+      </div>
+    </div>
+
     <div class="alumno-tabs__panel" id="tab-asistencias">
       <p>Resumen de asistencias del alumno.</p>
       <?php
@@ -889,7 +889,12 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
 <div class="catalog-modal" id="modal-inscribir-esp">
   <div class="catalog-modal__dialog">
     <h3>Inscribir a otra especialidad / grupo</h3>
-    <p style="color:#666; font-size:0.9rem;">Al agregar una 2.ª especialidad se aplicará automáticamente la regla de colegiatura combinada si existe. Después elegirá grupo y registrará el pago de inscripción en el asistente.</p>
+    <p style="color:#666; font-size:0.9rem;">
+      Sirve para agregar una 2.ª especialidad o un grupo distinto (también infantil: ING-K / COMP-K).
+      Si ya lleva adelanto en una materia kids, elija un grupo nuevo acorde a su nivel — no la pareja con la misma secuencia.
+      Se aplicará la regla de colegiatura combinada si existe; después el asistente pide grupo y pago de inscripción.
+      Para salir de un grupo use <strong>Fin de curso</strong> o cambio de horario en la ficha del alumno.
+    </p>
     <label>Especialidad</label>
     <select id="esp-nueva-id" style="width:100%; padding:8px; margin-bottom:8px;">
       <?php foreach ($todasEsp as $e): ?>
@@ -912,53 +917,32 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
 </div>
 
 <div class="catalog-modal" id="modal-moodle-alumno">
-  <div class="catalog-modal__dialog" style="max-width:520px;">
+  <div class="catalog-modal__dialog" style="max-width:560px;">
     <h3>Inscribir a curso Moodle</h3>
-    <p style="color:#666; font-size:0.9rem;">Seleccione el curso. Si el alumno no tiene cuenta Moodle, se creará automáticamente.</p>
+    <p style="color:#666; font-size:0.9rem;">
+      Elija el curso por su <strong>nombre en Moodle</strong>. No necesita saber el ID ni que el alumno esté en esa especialidad en HAY.
+      Si no tiene cuenta Moodle, se creará automáticamente.
+    </p>
     <?php
     $espMoodle = $espList !== [] ? $espList : $todasEsp;
-    if (count($espMoodle) > 1): ?>
-    <label>Especialidad (para registro)</label>
+    ?>
+    <label>Especialidad HAY (opcional, solo registro)</label>
     <select id="moodle-alumno-esp" style="width:100%; padding:8px; margin-bottom:8px;">
+      <option value="0">— Sin especialidad —</option>
       <?php foreach ($espMoodle as $e): ?>
         <option value="<?php echo (int)$e['id_especialidad']; ?>"><?php echo htmlspecialchars($e['nombre']); ?></option>
       <?php endforeach; ?>
     </select>
-    <?php else: ?>
-    <input type="hidden" id="moodle-alumno-esp" value="<?php echo (int)($espMoodle[0]['id_especialidad'] ?? $a['id_especialidad'] ?? 0); ?>">
-    <?php endif; ?>
+    <label>Buscar curso</label>
+    <input type="search" id="moodle-alumno-curso-filtro" placeholder="Escriba parte del nombre…" style="width:100%; padding:8px; margin-bottom:8px;" autocomplete="off">
     <label>Curso Moodle</label>
-    <select id="moodle-alumno-curso" style="width:100%; padding:8px; margin-bottom:12px;">
+    <select id="moodle-alumno-curso" size="10" style="width:100%; padding:8px; margin-bottom:8px; min-height:220px;">
       <option value="">— Cargando cursos… —</option>
     </select>
+    <p id="moodle-alumno-cursos-hint" style="margin:0 0 12px; color:#666; font-size:0.85rem;"></p>
     <div class="catalog-modal__actions">
       <button type="button" id="moodle-alumno-cancel">Cancelar</button>
       <button type="button" class="primary" id="moodle-alumno-save">Inscribir</button>
-    </div>
-  </div>
-</div>
-
-<div class="catalog-modal" id="modal-inscribir-kids">
-  <div class="catalog-modal__dialog">
-    <h3>Inscripción infantil</h3>
-    <p style="color:#666; font-size:0.9rem;">Puede inscribirse a <strong>ambas</strong> materias o solo una. Cada materia tiene calificación por fase.</p>
-    <label>Grupo inglés kids (opcional)</label>
-    <select id="kids-grupo-ing" style="width:100%; padding:8px; margin-bottom:8px;">
-      <option value="">— No inscribir inglés —</option>
-      <?php foreach ($gruposKidsIng as $g): ?>
-        <option value="<?php echo (int)$g['id_grupo']; ?>"><?php echo htmlspecialchars($g['clave']); ?></option>
-      <?php endforeach; ?>
-    </select>
-    <label>Grupo computación kids (opcional)</label>
-    <select id="kids-grupo-comp" style="width:100%; padding:8px; margin-bottom:12px;">
-      <option value="">— No inscribir computación —</option>
-      <?php foreach ($gruposKidsComp as $g): ?>
-        <option value="<?php echo (int)$g['id_grupo']; ?>"><?php echo htmlspecialchars($g['clave']); ?></option>
-      <?php endforeach; ?>
-    </select>
-    <div class="catalog-modal__actions">
-      <button type="button" id="kids-cancel">Cancelar</button>
-      <button type="button" class="primary" id="kids-save">Inscribir</button>
     </div>
   </div>
 </div>
@@ -1124,54 +1108,263 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
   document.getElementById('esp-nueva-id')?.addEventListener('change', filtrarGruposPorUbicacion);
 
   const moodleApi = 'php/moodle_inscripcion_api.php';
+  let moodleCursosCache = [];
+
+  function escTxt(s) {
+    const d = document.createElement('div');
+    d.textContent = s == null ? '' : String(s);
+    return d.innerHTML;
+  }
+
+  function pintarCursosMoodleAlumno(filtro) {
+    const sel = document.getElementById('moodle-alumno-curso');
+    if (!sel) return;
+    const q = String(filtro || '').trim().toLowerCase();
+    const list = !q
+      ? moodleCursosCache
+      : moodleCursosCache.filter((c) => {
+          const nom = String(c.label || c.fullname || c.shortname || '').toLowerCase();
+          return nom.includes(q);
+        });
+    if (!list.length) {
+      sel.innerHTML = '<option value="">— Sin coincidencias —</option>';
+      return;
+    }
+    sel.innerHTML = list.map((c) => {
+      const nombre = c.label || c.fullname || c.shortname || '';
+      const oculto = Number(c.visible) === 0 ? ' (oculto en Moodle)' : '';
+      return '<option value="' + c.id + '">' + escTxt(nombre + oculto) + '</option>';
+    }).join('');
+  }
+
   async function cargarCursosMoodleAlumno() {
     const sel = document.getElementById('moodle-alumno-curso');
-    const idEsp = document.getElementById('moodle-alumno-esp')?.value || '';
+    const hint = document.getElementById('moodle-alumno-cursos-hint');
+    const filtro = document.getElementById('moodle-alumno-curso-filtro');
     if (!sel) return;
-    sel.innerHTML = '<option value="">— Cargando… —</option>';
+    sel.innerHTML = '<option value="">— Cargando catálogo Moodle… —</option>';
+    if (hint) hint.textContent = 'Consultando Moodle…';
+    if (filtro) filtro.value = '';
+    moodleCursosCache = [];
     try {
-      const url = moodleApi + '?action=cursos' + (idEsp ? '&id_especialidad=' + encodeURIComponent(idEsp) : '');
-      const { data } = await hayFetchJson(url);
+      // Catálogo completo de Moodle (nombres), sin mapas HAY.
+      const { data } = await hayFetchJson(moodleApi + '?action=cursos');
       const cursos = data.cursos || [];
+      moodleCursosCache = cursos;
       if (!cursos.length) {
         sel.innerHTML = '<option value="">— Sin cursos Moodle disponibles —</option>';
+        if (hint) {
+          hint.textContent = data.message
+            || (!data.moodle_enabled ? 'Moodle no configurado.' : 'Moodle no devolvió cursos. Revise permisos del webservice.');
+          hint.style.color = '#c62828';
+        }
         return;
       }
-      sel.innerHTML = '<option value="">— Elija curso —</option>' +
-        cursos.map((c) => '<option value="' + c.id + '">' +
-          (c.fullname || c.shortname || ('Curso #' + c.id)) +
-          (c.fase ? ' · ' + c.fase : '') + '</option>').join('');
+      pintarCursosMoodleAlumno('');
+      if (hint) {
+        hint.textContent = data.message || (cursos.length + ' cursos en Moodle. Elija por nombre.');
+        hint.style.color = '#666';
+      }
     } catch (e) {
-      sel.innerHTML = '<option value="">Error: ' + (e.message || 'Moodle') + '</option>';
+      sel.innerHTML = '<option value="">Error al cargar Moodle</option>';
+      if (hint) {
+        hint.textContent = e.message || 'Error al consultar Moodle';
+        hint.style.color = '#c62828';
+      }
     }
   }
 
-  document.getElementById('btn-moodle-inscribir-alumno')?.addEventListener('click', async () => {
+  function abrirModalMoodleAlumno() {
     document.getElementById('modal-moodle-alumno')?.classList.add('is-open');
-    await cargarCursosMoodleAlumno();
+    return cargarCursosMoodleAlumno();
+  }
+
+  document.getElementById('btn-moodle-inscribir-alumno')?.addEventListener('click', () => {
+    abrirModalMoodleAlumno();
   });
-  document.getElementById('moodle-alumno-esp')?.addEventListener('change', cargarCursosMoodleAlumno);
+  document.getElementById('btn-moodle-tab-inscribir')?.addEventListener('click', () => {
+    abrirModalMoodleAlumno();
+  });
+  document.getElementById('moodle-alumno-curso-filtro')?.addEventListener('input', (ev) => {
+    pintarCursosMoodleAlumno(ev.target.value);
+  });
   document.getElementById('moodle-alumno-cancel')?.addEventListener('click', () => {
     document.getElementById('modal-moodle-alumno')?.classList.remove('is-open');
   });
   document.getElementById('moodle-alumno-save')?.addEventListener('click', async () => {
-    const courseId = document.getElementById('moodle-alumno-curso')?.value;
-    if (!courseId) { alert('Seleccione un curso'); return; }
+    const courseId = parseInt(document.getElementById('moodle-alumno-curso')?.value || '', 10) || 0;
+    if (courseId <= 1) { alert('Seleccione un curso de la lista'); return; }
     const fd = new FormData();
     fd.append('action', 'inscribir_alumno');
     fd.append('id_alumno', idAlumno);
-    fd.append('course_id', courseId);
+    fd.append('course_id', String(courseId));
     const idEsp = document.getElementById('moodle-alumno-esp')?.value;
-    if (idEsp) fd.append('id_especialidad', idEsp);
+    if (idEsp && idEsp !== '0') fd.append('id_especialidad', idEsp);
     try {
       const { data } = await hayFetchJson(moodleApi, { method: 'POST', body: fd });
       alert(data.message || 'Listo');
       if (data.status === 'ok') {
         document.getElementById('modal-moodle-alumno')?.classList.remove('is-open');
-        cargarSeccion('alumno_detalle', 'id=' + idAlumno);
+        alumnoMoodleCargar();
+        const tabBtn = document.querySelector('#alumno-tabs-nav button.alumno-tab[data-tab="moodle"]');
+        if (tabBtn && !tabBtn.classList.contains('is-active')) {
+          // no forzar cambio de pestaña si estaba en otra
+        }
       }
     } catch (e) { alert(e.message); }
   });
+
+  function alumnoMoodleMsg(text, ok) {
+    const el = document.getElementById('alumno-moodle-msg');
+    if (!el) return;
+    el.style.display = text ? 'block' : 'none';
+    el.className = 'asist-checada-msg ' + (ok ? 'ok' : 'err');
+    el.textContent = text || '';
+  }
+
+  function fmtProgreso(p) {
+    if (p == null || p === '') return '—';
+    const n = Number(p);
+    if (Number.isNaN(n)) return '—';
+    return Math.round(n) + '%';
+  }
+
+  function fmtAcceso(ts) {
+    if (!ts) return '—';
+    try {
+      return new Date(Number(ts) * 1000).toLocaleString('es-MX');
+    } catch (_) {
+      return '—';
+    }
+  }
+
+  function alumnoMoodleRender(data) {
+    const box = document.getElementById('alumno-moodle-content');
+    const loading = document.getElementById('alumno-moodle-loading');
+    if (loading) loading.style.display = 'none';
+    if (!box) return;
+    box.style.display = 'block';
+    const activos = data.activos || [];
+    const desact = data.desactivados || [];
+    const puede = !!data.puede_gestionar;
+
+    const fila = (c, desactivar) => {
+      const prog = fmtProgreso(c.progreso);
+      const bar = (c.progreso != null)
+        ? `<div style="background:#eee;border-radius:6px;height:8px;overflow:hidden;margin-top:4px;">
+             <div style="height:8px;width:${Math.min(100, Math.max(0, Number(c.progreso) || 0))}%;background:#2e7d32;"></div>
+           </div>`
+        : '';
+      const link = c.url
+        ? `<a href="${c.url}" target="_blank" rel="noopener">Abrir</a>`
+        : '';
+      const btn = (desactivar && puede)
+        ? `<button type="button" class="secondary alumno-moodle-desactivar" data-course="${c.moodle_course_id}">Desactivar</button>`
+        : '';
+      return `<tr>
+        <td><strong>${(c.nombre || ('Curso #' + c.moodle_course_id)).replace(/</g, '&lt;')}</strong>
+          <div style="color:#888;font-size:0.82rem;">#${c.moodle_course_id}${c.corto ? ' · ' + String(c.corto).replace(/</g, '&lt;') : ''}</div>
+          ${c.especialidad ? `<div style="color:#666;font-size:0.8rem;">${String(c.especialidad).replace(/</g, '&lt;')}</div>` : ''}
+        </td>
+        <td style="min-width:110px;">${prog}${bar}${c.completado ? '<div style="color:#2e7d32;font-size:0.8rem;">Completado</div>' : ''}</td>
+        <td style="font-size:0.85rem;">${fmtAcceso(c.ultimo_acceso)}</td>
+        <td style="white-space:nowrap;">${link} ${btn}</td>
+      </tr>`;
+    };
+
+    let html = '';
+    html += `<p style="margin:0 0 12px;color:#555;font-size:0.9rem;">
+      Usuario Moodle: <code>${data.moodle_user_id || '—'}</code>
+      ${data.moodle_url ? ` · <a href="${data.moodle_url}" target="_blank" rel="noopener">Abrir Moodle</a>` : ''}
+    </p>`;
+
+    html += '<h3 style="margin:0 0 8px;"><i class="fas fa-check-circle" style="color:#2e7d32;"></i> Cursos activos</h3>';
+    if (!activos.length) {
+      html += '<p style="color:#888;">Sin cursos activos en Moodle.</p>';
+    } else {
+      html += `<table class="catalog-table" style="width:100%;margin-bottom:18px;">
+        <thead><tr><th>Curso</th><th>Progreso</th><th>Último acceso</th><th></th></tr></thead>
+        <tbody>${activos.map((c) => fila(c, true)).join('')}</tbody>
+      </table>`;
+    }
+
+    html += '<h3 style="margin:16px 0 8px;"><i class="fas fa-history"></i> Cursos desactivados / historial</h3>';
+    if (!desact.length) {
+      html += '<p style="color:#888;">No hay cursos desactivados registrados.</p>';
+    } else {
+      html += `<table class="catalog-table" style="width:100%;">
+        <thead><tr><th>Curso</th><th>Progreso (última vez)</th><th>Desactivado</th><th></th></tr></thead>
+        <tbody>${desact.map((c) => {
+          const when = c.desactivado_en || '—';
+          return `<tr>
+            <td><strong>${(c.nombre || ('Curso #' + c.moodle_course_id)).replace(/</g, '&lt;')}</strong>
+              <div style="color:#888;font-size:0.82rem;">#${c.moodle_course_id}</div></td>
+            <td>${fmtProgreso(c.progreso)}</td>
+            <td style="font-size:0.85rem;">${when}</td>
+            <td>${puede ? `<button type="button" class="secondary alumno-moodle-reactivar" data-course="${c.moodle_course_id}">Reactivar</button>` : ''}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`;
+    }
+
+    box.innerHTML = html;
+    box.querySelectorAll('.alumno-moodle-desactivar').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const cid = btn.getAttribute('data-course');
+        if (!confirm('¿Desactivar el curso Moodle #' + cid + ' para este alumno?')) return;
+        const fd = new FormData();
+        fd.append('action', 'desactivar_alumno');
+        fd.append('id_alumno', idAlumno);
+        fd.append('course_id', cid);
+        try {
+          const { data: d } = await hayFetchJson(moodleApi, { method: 'POST', body: fd });
+          alumnoMoodleMsg(d.message || '', d.status === 'ok');
+          if (d.status === 'ok') alumnoMoodleCargar();
+        } catch (e) {
+          alumnoMoodleMsg(e.message || 'Error', false);
+        }
+      });
+    });
+    box.querySelectorAll('.alumno-moodle-reactivar').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const cid = btn.getAttribute('data-course');
+        if (!confirm('¿Reactivar (inscribir) el curso #' + cid + '?')) return;
+        const fd = new FormData();
+        fd.append('action', 'inscribir_alumno');
+        fd.append('id_alumno', idAlumno);
+        fd.append('course_id', cid);
+        try {
+          const { data: d } = await hayFetchJson(moodleApi, { method: 'POST', body: fd });
+          alumnoMoodleMsg(d.message || '', d.status === 'ok');
+          if (d.status === 'ok') alumnoMoodleCargar();
+        } catch (e) {
+          alumnoMoodleMsg(e.message || 'Error', false);
+        }
+      });
+    });
+  }
+
+  async function alumnoMoodleCargar() {
+    const loading = document.getElementById('alumno-moodle-loading');
+    const box = document.getElementById('alumno-moodle-content');
+    if (loading) loading.style.display = 'block';
+    if (box) box.style.display = 'none';
+    alumnoMoodleMsg('', true);
+    try {
+      const { data } = await hayFetchJson(moodleApi + '?action=alumno_cursos&id_alumno=' + idAlumno);
+      if (data.status !== 'ok' && data.ok === false) {
+        if (loading) loading.style.display = 'none';
+        alumnoMoodleMsg(data.message || 'No se pudo cargar Moodle', false);
+        return;
+      }
+      alumnoMoodleRender(data);
+    } catch (e) {
+      if (loading) loading.style.display = 'none';
+      alumnoMoodleMsg(e.message || 'Error de conexión', false);
+    }
+  }
+
+  document.getElementById('btn-moodle-tab-refrescar')?.addEventListener('click', () => alumnoMoodleCargar());
 
   document.getElementById('esp-nueva-cancel')?.addEventListener('click', () => {
     document.getElementById('modal-inscribir-esp')?.classList.remove('is-open');
@@ -1197,23 +1390,6 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
       alert(data.message);
       cargarSeccion('alumno_detalle', 'id=' + idAlumno);
     }
-  });
-
-  document.getElementById('btn-inscribir-kids-alumno')?.addEventListener('click', () => {
-    document.getElementById('modal-inscribir-kids')?.classList.add('is-open');
-  });
-  document.getElementById('kids-cancel')?.addEventListener('click', () => {
-    document.getElementById('modal-inscribir-kids')?.classList.remove('is-open');
-  });
-  document.getElementById('kids-save')?.addEventListener('click', async () => {
-    const fd = new FormData();
-    fd.append('id_alumno', idAlumno);
-    fd.append('id_grupo_ingles', document.getElementById('kids-grupo-ing').value);
-    fd.append('id_grupo_computacion', document.getElementById('kids-grupo-comp').value);
-    const r = await fetch('php/alumno_inscribir_kids.php', { method: 'POST', body: fd });
-    const data = await r.json();
-    alert(data.message);
-    if (data.status === 'ok') cargarSeccion('alumno_detalle', 'id=' + idAlumno);
   });
 
   async function estadoAlumno(accion, extra) {
@@ -1336,6 +1512,9 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
       document.getElementById('tab-' + btn.dataset.tab)?.classList.add('is-active');
       if (btn.dataset.tab === 'cuentas') {
         alumnoCuentasCargar();
+      }
+      if (btn.dataset.tab === 'moodle') {
+        alumnoMoodleCargar();
       }
       if (btn.dataset.tab === 'colegiatura-supervisor' && typeof window.HayAlumnoTarifaSupervisorCargar === 'function') {
         window.HayAlumnoTarifaSupervisorCargar();
