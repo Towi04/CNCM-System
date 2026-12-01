@@ -1265,7 +1265,7 @@ function asistencia_puede_checada(): bool
         return rbac_cap('asistencia_checada');
     }
     $rol = rbac_rol_efectivo();
-    return in_array($rol, ['admin', 'gerente', 'supervisor', 'profesor'], true);
+    return in_array($rol, ['admin', 'gerente', 'supervisor', 'coordinador', 'coordinacion', 'director'], true);
 }
 
 function asistencia_puede_eliminar_registro(): bool

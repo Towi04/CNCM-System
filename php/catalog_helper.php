@@ -111,6 +111,7 @@ function catalog_ensure_especialidad_operativo(PDO $pdo): void
         return;
     }
     // Columnas base que CREATE TABLE IF NOT EXISTS no agrega en tablas ya existentes.
+    plantel_ensure_column($pdo, 'especialidades', 'descripcion', 'TEXT NULL', 'nombre');
     plantel_ensure_column($pdo, 'especialidades', 'visible', 'TINYINT(1) NOT NULL DEFAULT 1', 'es_fija');
     plantel_ensure_column($pdo, 'especialidades', 'orden', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0', 'visible');
     plantel_ensure_column($pdo, 'especialidades', 'activo', 'TINYINT(1) NOT NULL DEFAULT 1', 'orden');
@@ -349,14 +350,26 @@ function catalog_dedupe_especialidades_por_claves(PDO $pdo, array $aliases): voi
         return;
     }
     $placeholders = implode(',', array_fill(0, count($aliases), '?'));
-    $st = $pdo->prepare(
-        "SELECT id_especialidad, clave, nombre, descripcion, activo
-         FROM especialidades
-         WHERE UPPER(clave) IN ($placeholders) AND activo = 1
-         ORDER BY id_especialidad ASC"
-    );
-    $st->execute(array_map('strtoupper', $aliases));
-    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    try {
+        $st = $pdo->prepare(
+            "SELECT id_especialidad, clave, nombre, descripcion, activo
+             FROM especialidades
+             WHERE UPPER(clave) IN ($placeholders) AND activo = 1
+             ORDER BY id_especialidad ASC"
+        );
+        $st->execute(array_map('strtoupper', $aliases));
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        // BD legacy sin columna descripcion (se asegura en catalog_ensure_especialidad_operativo).
+        $st = $pdo->prepare(
+            "SELECT id_especialidad, clave, nombre, '' AS descripcion, activo
+             FROM especialidades
+             WHERE UPPER(clave) IN ($placeholders) AND activo = 1
+             ORDER BY id_especialidad ASC"
+        );
+        $st->execute(array_map('strtoupper', $aliases));
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    }
     if (count($rows) < 2) {
         return;
     }
