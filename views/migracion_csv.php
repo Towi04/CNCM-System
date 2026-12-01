@@ -147,9 +147,9 @@ if (function_exists('plantel_list')) {
       de <code>clave_legado</code> con el que importó <code>03_grupos</code>, descargue
       <code>04_alumnos</code> → Vista previa (columna <code>alerta</code>; filas con problema primero)
       → Importar. El enlace es por <strong>clave de grupo</strong>. El <code>numero_control</code>
-      del legado se respeta. Kids: <em>un</em> alumno en HAY vinculado a IK+CK (no se duplica la ficha).
-      El contador «alumnos» del mapa cuenta fichas únicas; las «claves mapa» pueden ser ~3 por alumno
-      (NC / nc:NC / id legado). Teléfono máx. 30 caracteres (si viene más largo, se trunca).
+      del legado se respeta. Si el mismo NC aparece en 2 filas con <em>distinta</em> <code>clave_legado</code>
+      (doble especialidad), se crea <strong>una</strong> ficha y se inscribe en ambos grupos.
+      Kids IK+CK con la misma clave también quedan en una sola ficha. Teléfono máx. 30 caracteres.
     </p>
     <p style="margin:0 0 8px; color:#777;">
       La importación de alumnos <strong>no</strong> crea Google Workspace ni Moodle:
