@@ -397,12 +397,12 @@ function rbac_cap(string $cap): bool
     }
 
     static $asistencia = [
-        'asistencia_lista_grupo' => ['admin', 'director', 'profesor', 'supervisor', 'coordinador'],
+        'asistencia_lista_grupo' => ['admin', 'director', 'supervisor', 'coordinador'],
         'asistencia_movil' => ['admin', 'director', 'supervisor'],
         'asistencia_puntualidad' => ['admin', 'director', 'supervisor'],
         'asistencia_personal_manual' => ['director', 'supervisor'],
         'asistencia_config_huella' => ['director', 'supervisor'],
-        'asistencia_checada' => ['admin', 'director', 'supervisor', 'profesor', 'coordinador'],
+        'asistencia_checada' => ['admin', 'director', 'supervisor', 'coordinador'],
         'asistencia_eliminar_registro' => ['admin', 'director', 'supervisor'],
     ];
     if (isset($asistencia[$cap]) && in_array($rol, $asistencia[$cap], true)) {

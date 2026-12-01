@@ -128,6 +128,24 @@ function rbac_seccion_caps(): array
 
         'supervisor_acuerdo_escolar' => 'menu_supervisor_acuerdo',
 
+        'examen_generar' => 'menu_examenes',
+
+        'examen_banco_ingles' => 'menu_examenes',
+
+        'examen_calificar' => 'menu_examenes',
+
+        'asistencia_checada' => 'asistencia_checada',
+
+        'asistencia' => 'menu_asistencia',
+
+        'asistencia_faltantes' => 'menu_asistencia',
+
+        'asistencia_registros' => 'menu_asistencia',
+
+        'asistencia_puntualidad' => 'asistencia_puntualidad',
+
+        'asistencia_movil' => 'asistencia_movil',
+
     ];
 
 }

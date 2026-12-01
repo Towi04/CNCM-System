@@ -559,7 +559,7 @@ $rolSimApi = function_exists('hay_asset_url') ? hay_asset_url('php/perfil_cambia
     </div>
     <?php endif; ?>
 
-    <?php if (rbac_cap('menu_examenes')): ?>
+    <?php if (rbac_cap('menu_examenes') && in_array($rolNav, ['coordinador', 'coordinacion', 'director', 'gerente', 'supervisor', 'admin'], true)): ?>
     <div class="menu-flyout" id="flyout-examenes" data-flyout-id="flyout-examenes">
         <div class="flyout-title">Exámenes</div>
         <ul class="flyout-list">

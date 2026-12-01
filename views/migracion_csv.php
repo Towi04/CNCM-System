@@ -136,8 +136,9 @@ if (function_exists('plantel_list')) {
       según el tipo seleccionado. Planteles válidos: <?php echo $slugsTxt; ?>.
     </p>
     <p style="margin:0 0 8px; color:#777;">
-      En grupos, <code>clave_especialidad</code> es el catálogo (<code>ING</code>/<code>COMP</code>/<code>ING-K</code>
-      o atajos <code>I</code>/<code>C</code>/<code>IK</code>/<code>CK</code>/<code>PA</code>).
+      En grupos, <code>clave_especialidad</code> usa el catálogo HAY:
+      <code>I</code>/<code>C</code>/<code>IK</code>/<code>CK</code>/<code>PA</code>/<code>PE</code>
+      (también se aceptan alias legados <code>ING</code>/<code>COMP</code>/<code>ING-K</code>/<code>COMP-K</code> y se normalizan).
       La clave de grupo (<code>IS1</code>, <code>CK3</code>…) la genera HAY.
       <code>infantil</code>: <code>0</code> adulto, <code>1</code> kids. Fechas: <code>YYYY-MM-DD</code> o <code>DD/MM/YYYY</code>.
     </p>

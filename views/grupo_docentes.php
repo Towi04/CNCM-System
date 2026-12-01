@@ -13,9 +13,26 @@ if ($idGrupo <= 0 || !plantel_grupo_pertenece($pdo, $idGrupo, $idPlantel)) {
     return;
 }
 
-$st = $pdo->prepare('SELECT clave FROM grupos WHERE id_grupo = ? LIMIT 1');
-$st->execute([$idGrupo]);
-$clave = (string) ($st->fetchColumn() ?: '');
+try {
+    $st = $pdo->prepare(
+        'SELECT clave, codigo_area, es_extensivo, es_personalizado FROM grupos WHERE id_grupo = ? LIMIT 1'
+    );
+    $st->execute([$idGrupo]);
+    $grupoRow = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+} catch (Throwable $e) {
+    $st = $pdo->prepare('SELECT clave FROM grupos WHERE id_grupo = ? LIMIT 1');
+    $st->execute([$idGrupo]);
+    $grupoRow = ['clave' => (string) ($st->fetchColumn() ?: '')];
+}
+$clave = (string) ($grupoRow['clave'] ?? '');
+if (function_exists('grupo_docente_mostrar_asignacion') && !grupo_docente_mostrar_asignacion($grupoRow)) {
+    echo '<div class="catalog-wrap" style="padding:20px;">'
+        . '<p>Este grupo es de una sola materia (inglés, computación o kids). '
+        . 'El docente titular se define al crear/editar el grupo; no se asignan profesores por materia.</p>'
+        . '<button type="button" class="secondary" onclick="cargarSeccion(\'grupos\')">Volver a grupos</button>'
+        . '</div>';
+    return;
+}
 $api = hay_asset_url('php/grupo_docente_api.php');
 ?>
 <link rel="stylesheet" href="css/resultados.css">
@@ -30,8 +47,9 @@ $api = hay_asset_url('php/grupo_docente_api.php');
   </div>
 
   <p style="color:#666; max-width:720px;">
-    Aquí se asignan los <strong>profesores que imparten este grupo</strong> (titular y, si aplica, por materia).
-    No es un historial de suplencias: es la plantilla actual de docentes del grupo para reportes, nómina y planeación.
+    Para <strong>preparatoria, personalizados y extensivos</strong> se asignan los profesores
+    (titular y, si aplica, por materia). No es un historial de suplencias: es la plantilla actual
+    de docentes del grupo para reportes, nómina y planeación.
     El selector incluye <strong>todos los docentes del plantel</strong> (sin filtrar por área HAY).
   </p>
 

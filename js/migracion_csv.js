@@ -241,6 +241,16 @@
           opt0.textContent = '— Seleccionar —';
           sel.appendChild(opt0);
           const actual = String(row.clave_especialidad || '').toUpperCase();
+          // Alias legados → claves canónicas HAY (I/C/IK/CK…)
+          const aliases = {
+            ING: 'I', INGLES: 'I',
+            COMP: 'C', COMP25: 'C', COMP24: 'C', COMPUTACION: 'C', INFORMATICA: 'C',
+            'ING-K': 'IK', 'INGLES-K': 'IK', K: 'IK',
+            'COMP-K': 'CK', 'COMPUTACION-K': 'CK',
+            'PREP-AB': 'PA', 'PREP-ESC': 'PE',
+            'ING-EXT': 'EI', 'COMP-EXT': 'EC'
+          };
+          const actualCanon = aliases[actual] || actual;
           let found = false;
           especialidades.forEach((e) => {
             const clave = String(e.clave || e).toUpperCase();
@@ -248,7 +258,8 @@
             const opt = document.createElement('option');
             opt.value = clave;
             opt.textContent = clave + ' — ' + nombre;
-            if (clave === actual) {
+            const claveCanon = aliases[clave] || clave;
+            if (clave === actual || clave === actualCanon || claveCanon === actualCanon) {
               opt.selected = true;
               found = true;
             }
@@ -256,8 +267,8 @@
           });
           if (actual && !found) {
             const opt = document.createElement('option');
-            opt.value = actual;
-            opt.textContent = actual + ' (CSV)';
+            opt.value = actualCanon || actual;
+            opt.textContent = (actualCanon || actual) + ' (CSV)';
             opt.selected = true;
             sel.appendChild(opt);
           }

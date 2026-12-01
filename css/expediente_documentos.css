@@ -1,0 +1,147 @@
+/* Mi expediente — lista minimalista */
+.exp-mi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.exp-mi-row {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  gap: 12px 14px;
+  align-items: start;
+  padding: 14px 16px;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.exp-mi-row__status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.exp-mi-row__status--vacio {
+  color: #9aa3af;
+  background: #f3f4f6;
+}
+
+.exp-mi-row__status--pendiente {
+  color: #b45309;
+  background: #fff7ed;
+}
+
+.exp-mi-row__status--aprobado {
+  color: #15803d;
+  background: #ecfdf3;
+}
+
+.exp-mi-row__status--rechazado {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.exp-mi-row__status--exento {
+  color: #0369a1;
+  background: #f0f9ff;
+}
+
+.exp-mi-row__body {
+  min-width: 0;
+}
+
+.exp-mi-row__title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.exp-mi-row__desc {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: #6b7280;
+  line-height: 1.35;
+}
+
+.exp-mi-row__meta {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: #9ca3af;
+}
+
+.exp-mi-row__reject {
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+  color: #b91c1c;
+}
+
+.exp-mi-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.exp-mi-row__actions .exp-upload-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.exp-mi-row__actions input[type="file"] {
+  max-width: 180px;
+  font-size: 0.8rem;
+}
+
+.exp-mi-row__link {
+  color: #374151;
+  font-size: 0.88rem;
+  text-decoration: none;
+  border-bottom: 1px solid #d1d5db;
+}
+
+.exp-mi-row__link:hover {
+  color: #111827;
+  border-bottom-color: #6b7280;
+}
+
+.exp-mi-empty {
+  color: #6b7280;
+  margin: 12px 0;
+}
+
+.exp-estado-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  font-size: 0.95rem;
+}
+
+.exp-estado-icon--vacio { color: #9aa3af; background: #f3f4f6; }
+.exp-estado-icon--pendiente { color: #b45309; background: #fff7ed; }
+.exp-estado-icon--aprobado { color: #15803d; background: #ecfdf3; }
+.exp-estado-icon--rechazado { color: #b91c1c; background: #fef2f2; }
+.exp-estado-icon--exento { color: #0369a1; background: #f0f9ff; }
+
+@media (max-width: 720px) {
+  .exp-mi-row {
+    grid-template-columns: 36px 1fr;
+  }
+  .exp-mi-row__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}

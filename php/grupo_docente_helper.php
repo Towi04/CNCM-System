@@ -22,8 +22,8 @@ const GRUPO_MATERIAS_PREP = [
 
 function grupo_docente_ensure_schema(PDO $pdo): void
 {
-    academico_ensure_schema($pdo);
-
+    // No llamar academico_ensure_schema aquí: en AJAX dispara bootstrap pesado
+    // (catálogo/fases/plantel) y puede devolver HTTP 500 por columnas legacy.
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS grupo_docente (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -69,7 +69,7 @@ function grupo_docente_backfill_legacy(PDO $pdo): void
          VALUES (?,?,?,?,1,1)'
     );
     foreach ($rows as $r) {
-        $ins->execute([(int) $r['id_grupo'], (int) $r['id_profesor'], '', 'General', 1]);
+        $ins->execute([(int) $r['id_grupo'], (int) $r['id_profesor'], '', 'General']);
     }
 }
 
@@ -80,6 +80,11 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     $personalizado = !empty($ctx['es_personalizado']) || !empty($ctx['personalizado']);
     $extensivo = !empty($ctx['es_extensivo']) || !empty($ctx['extensivo']);
 
+    // Inglés / Computación / Kids (I, C, IK, CK, K): una sola materia → no UI multi-docente.
+    if (in_array($codigoArea, ['I', 'C', 'IK', 'CK', 'K', 'ING', 'COMP'], true)) {
+        return false;
+    }
+
     if (in_array($codigoArea, ['PA', 'PE'], true)) {
         return true;
     }
@@ -88,6 +93,10 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     }
 
     $clave = strtoupper(trim((string) ($ctx['clave'] ?? '')));
+    // Kids mono-materia: IK21 / CK21
+    if (preg_match('/^(IK|CK)\d+/', $clave)) {
+        return false;
+    }
     if (str_starts_with($clave, 'PA') || str_starts_with($clave, 'PE') || str_starts_with($clave, 'PER-')) {
         return true;
     }
@@ -96,6 +105,15 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     }
 
     return false;
+}
+
+/**
+ * Mostrar botón/pantalla de asignación de docentes por materia.
+ * Solo preparatoria (PA/PE), personalizados y extensivos/verano multi-materia.
+ */
+function grupo_docente_mostrar_asignacion(array $grupo): bool
+{
+    return grupo_docente_requiere_multi_materia($grupo);
 }
 
 /** @return list<array{clave: string, nombre: string}> */
@@ -117,26 +135,43 @@ function grupo_docente_materias_sugeridas(array $ctx): array
 /** @return list<array<string, mixed>> */
 function grupo_docente_listar_profesores_plantel(PDO $pdo, int $idPlantel): array
 {
-    $st = $pdo->prepare(
-        "SELECT u.id_usuario, u.nombre, u.apellido, u.rol, u.id_hay_area,
-                GROUP_CONCAT(DISTINCT ha.nombre ORDER BY ha.nombre SEPARATOR ', ') AS hay_areas
-         FROM usuarios u
-         LEFT JOIN hay_area_usuario hau ON hau.id_usuario = u.id_usuario
-         LEFT JOIN hay_area ha ON ha.id_area = hau.id_area
-         WHERE u.id_plantel = ? AND u.suspendido = 0
-           AND u.rol IN ('profesor','gerente','supervisor')
-         GROUP BY u.id_usuario, u.nombre, u.apellido, u.rol, u.id_hay_area
-         ORDER BY u.nombre, u.apellido"
-    );
-    $st->execute([$idPlantel]);
-    $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    try {
+        $st = $pdo->prepare(
+            "SELECT u.id_usuario, u.nombre, u.apellido, u.rol, u.id_hay_area,
+                    GROUP_CONCAT(DISTINCT ha.nombre ORDER BY ha.nombre SEPARATOR ', ') AS hay_areas
+             FROM usuarios u
+             LEFT JOIN hay_area_usuario hau ON hau.id_usuario = u.id_usuario
+             LEFT JOIN hay_area ha ON ha.id_area = hau.id_area
+             WHERE u.id_plantel = ? AND u.suspendido = 0
+               AND u.rol IN ('profesor','gerente','supervisor','coordinador','coordinacion')
+             GROUP BY u.id_usuario, u.nombre, u.apellido, u.rol, u.id_hay_area
+             ORDER BY u.nombre, u.apellido"
+        );
+        $st->execute([$idPlantel]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {
+        // Sin tablas HAY / columna id_hay_area: listado básico.
+        $st = $pdo->prepare(
+            "SELECT u.id_usuario, u.nombre, u.apellido, u.rol, NULL AS id_hay_area, NULL AS hay_areas
+             FROM usuarios u
+             WHERE u.id_plantel = ? AND u.suspendido = 0
+               AND u.rol IN ('profesor','gerente','supervisor','coordinador','coordinacion')
+             ORDER BY u.nombre, u.apellido"
+        );
+        $st->execute([$idPlantel]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
 
     foreach ($rows as &$r) {
         $r['nombre_completo'] = trim(($r['nombre'] ?? '') . ' ' . ($r['apellido'] ?? ''));
         if (empty($r['hay_areas']) && !empty($r['id_hay_area'])) {
-            $stA = $pdo->prepare('SELECT nombre FROM hay_area WHERE id_area = ? LIMIT 1');
-            $stA->execute([(int) $r['id_hay_area']]);
-            $r['hay_areas'] = (string) ($stA->fetchColumn() ?: '');
+            try {
+                $stA = $pdo->prepare('SELECT nombre FROM hay_area WHERE id_area = ? LIMIT 1');
+                $stA->execute([(int) $r['id_hay_area']]);
+                $r['hay_areas'] = (string) ($stA->fetchColumn() ?: '');
+            } catch (Throwable $e) {
+                $r['hay_areas'] = '';
+            }
         }
     }
     unset($r);

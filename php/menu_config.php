@@ -564,18 +564,12 @@ function menu_cncm_secciones_compactas(): array
 
                     ['callback' => 'profesor_portal_es_profesor', 'seccion' => 'profesor_portal', 'icon' => 'fa-chalkboard-teacher', 'text' => 'Mi portal docente', 'title' => 'Mi portal docente', 'breadcrumb' => 'PORTAL DOCENTE'],
 
-                    ['cap' => 'menu_asistencia', 'flyout' => 'flyout-asistencia', 'icon' => 'fa-clipboard-check', 'text' => 'Asistencias', 'title' => 'Asistencias', 'breadcrumb' => 'ASISTENCIAS'],
-
                     ['cap' => 'menu_grupos', 'flyout' => 'flyout-grupos-profesor', 'icon' => 'fa-users', 'text' => 'Grupos', 'title' => 'Grupos', 'breadcrumb' => 'GRUPOS'],
 
                     ['cap' => 'menu_asesorias', 'seccion' => 'asesorias', 'icon' => 'fa-calendar-alt', 'text' => 'Disponibilidad asesorías', 'title' => 'Disponibilidad asesorías', 'breadcrumb' => 'DISPONIBILIDAD ASESORÍAS'],
                     ['cap' => 'asesoria_calendario', 'seccion' => 'asesoria_calendario', 'icon' => 'fa-calendar-check', 'text' => 'Mis asesorías', 'title' => 'Mis asesorías agendadas', 'breadcrumb' => 'MIS ASESORÍAS'],
 
                     ['cap' => 'menu_grupos', 'seccion' => 'planeaciones', 'icon' => 'fa-file-alt', 'text' => 'Planeaciones', 'title' => 'Planeaciones', 'breadcrumb' => 'PLANEACIONES'],
-
-                    ['callback' => 'asistencia_puede_checada', 'seccion' => 'asistencia_checada', 'icon' => 'fa-fingerprint', 'text' => 'Registrar asistencia', 'title' => 'Registrar asistencia', 'breadcrumb' => 'REGISTRAR ASISTENCIA'],
-
-                    ['cap' => 'menu_examenes', 'flyout' => 'flyout-examenes', 'icon' => 'fa-file-alt', 'text' => 'Exámenes', 'title' => 'Generar exámenes', 'breadcrumb' => 'EXÁMENES'],
 
                     ['callback' => 'tutor_puede_usar', 'seccion' => 'tutor_chat', 'icon' => 'fa-robot', 'text' => 'Tutor IA', 'title' => 'Tutor Académico Institucional', 'breadcrumb' => 'TUTOR IA'],
 

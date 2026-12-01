@@ -9,24 +9,92 @@ const hayExpediente = (function () {
     el.className = 'catalog-alert ' + (ok ? 'catalog-alert--ok' : 'catalog-alert--err');
   }
 
-  function estadoBadge(est) {
-    const map = {
-      pendiente: '#f0ad4e',
-      aprobado: '#28a745',
-      rechazado: '#dc3545',
-      exento: '#17a2b8',
+  function estadoKey(est) {
+    if (!est) return 'vacio';
+    if (est === 'pendiente' || est === 'aprobado' || est === 'rechazado' || est === 'exento') {
+      return est;
+    }
+    return 'vacio';
+  }
+
+  function estadoIcon(est, asClass) {
+    const key = estadoKey(est);
+    const icons = {
+      vacio: { icon: 'fa-file', title: 'Pendiente de subir' },
+      pendiente: { icon: 'fa-clock', title: 'En revisión' },
+      aprobado: { icon: 'fa-check-circle', title: 'Aceptado' },
+      rechazado: { icon: 'fa-times-circle', title: 'No aceptado' },
+      exento: { icon: 'fa-minus-circle', title: 'Exento' },
     };
-    const c = map[est] || '#666';
-    return `<span style="background:${c};color:#fff;padding:2px 8px;border-radius:6px;font-size:12px;">${est || 'sin entrega'}</span>`;
+    const meta = icons[key] || icons.vacio;
+    const cls = asClass || ('exp-estado-icon exp-estado-icon--' + key);
+    return `<span class="${cls}" title="${meta.title}" aria-label="${meta.title}"><i class="fas ${meta.icon}"></i></span>`;
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderItemsMi(container, items, stream) {
+    if (!items.length) {
+      container.innerHTML = '<p class="exp-mi-empty">No hay documentos requeridos para este perfil.</p>';
+      return;
+    }
+    let html = '<div class="exp-mi-list">';
+    items.forEach(({ requisito: r, entrega: e, id_hay_area: idHayArea }) => {
+      const idEnt = e ? e.id_entrega : 0;
+      const est = e ? e.estado : '';
+      const key = estadoKey(est);
+      const ver = idEnt && e.ruta
+        ? `<a class="exp-mi-row__link" href="${stream}?id=${idEnt}" target="_blank" rel="noopener">Ver archivo</a>`
+        : '';
+      const idArea = idHayArea || 0;
+      const showUpload = key !== 'aprobado';
+      let actions = '';
+      if (ver) actions += ver;
+      if (showUpload) {
+        actions += `<form class="exp-upload-form" data-req="${r.id_requisito}" data-area="${idArea}">
+          <input type="file" name="archivo" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
+          <button type="submit" class="secondary">${idEnt ? 'Reemplazar' : 'Subir'}</button>
+        </form>`;
+      }
+      const desc = (r.descripcion || '').trim();
+      const reject = e && e.comentario_rechazo
+        ? `<p class="exp-mi-row__reject">${escapeHtml(e.comentario_rechazo)}</p>`
+        : '';
+      html += `<article class="exp-mi-row">
+        <div class="exp-mi-row__status exp-mi-row__status--${key}">${estadoIcon(est, 'exp-mi-status-ico')}</div>
+        <div class="exp-mi-row__body">
+          <h3 class="exp-mi-row__title">${escapeHtml(r.nombre || '')}</h3>
+          ${desc ? `<p class="exp-mi-row__desc">${escapeHtml(desc)}</p>` : ''}
+          ${reject}
+        </div>
+        <div class="exp-mi-row__actions">${actions}</div>
+      </article>`;
+    });
+    html += '</div>';
+    container.innerHTML = html;
   }
 
   function renderItems(container, items, stream, opts) {
-    if (!items.length) {
-      container.innerHTML = '<p style="color:#666;">No hay documentos requeridos para este perfil.</p>';
+    opts = opts || {};
+    if (opts.upload && !opts.eval) {
+      renderItemsMi(container, items, stream);
       return;
     }
-    let html = '<table class="catalog-table"><thead><tr><th>Documento</th><th>Estado</th><th>Puntaje</th><th>Archivo</th><th>Acciones</th></tr></thead><tbody>';
-    items.forEach(({ requisito: r, entrega: e, id_hay_area: idHayArea, area_nombre: areaNom }) => {
+    if (!items.length) {
+      container.innerHTML = '<p class="exp-mi-empty">No hay documentos requeridos para este perfil.</p>';
+      return;
+    }
+    const showPuntaje = !!opts.eval;
+    let html = '<table class="catalog-table"><thead><tr><th>Documento</th><th>Estado</th>'
+      + (showPuntaje ? '<th>Puntaje</th>' : '')
+      + '<th>Archivo</th><th>Acciones</th></tr></thead><tbody>';
+    items.forEach(({ requisito: r, entrega: e, id_hay_area: idHayArea }) => {
       const idEnt = e ? e.id_entrega : 0;
       const est = e ? e.estado : '';
       const punt = e && e.puntaje != null ? e.puntaje : '—';
@@ -35,7 +103,7 @@ const hayExpediente = (function () {
         : '—';
       let acc = '';
       if (opts.upload) {
-        const idArea = item.id_hay_area || 0;
+        const idArea = idHayArea || 0;
         acc += `<form class="exp-upload-form" data-req="${r.id_requisito}" data-area="${idArea}" style="display:inline;">
           <input type="file" name="archivo" accept=".pdf,.jpg,.jpeg,.png,.webp" required style="max-width:160px;">
           <button type="submit" class="secondary">Subir</button>
@@ -47,14 +115,12 @@ const hayExpediente = (function () {
         acc += `<button type="button" class="secondary exp-sync-btn" data-id="${idEnt}">Sync Moodle</button>`;
       }
       if (e && e.comentario_rechazo) {
-        acc += `<p style="font-size:12px;color:#a00;margin:4px 0 0;">${e.comentario_rechazo}</p>`;
+        acc += `<p style="font-size:12px;color:#a00;margin:4px 0 0;">${escapeHtml(e.comentario_rechazo)}</p>`;
       }
       html += `<tr>
-        <td><strong>${r.nombre}</strong>${areaNom ? '' : ''}<br><small>${r.descripcion || ''}</small>
-          ${r.tipo_verificacion === 'certificacion' ? '<br><em>Certificación — puede omitir examen Moodle</em>' : ''}
-        </td>
-        <td>${estadoBadge(est)}</td>
-        <td>${punt}${e && e.origen_puntaje ? ' (' + e.origen_puntaje + ')' : ''}</td>
+        <td><strong>${escapeHtml(r.nombre)}</strong><br><small>${escapeHtml(r.descripcion || '')}</small></td>
+        <td>${estadoIcon(est)}</td>
+        ${showPuntaje ? `<td>${punt}${e && e.origen_puntaje ? ' (' + escapeHtml(e.origen_puntaje) + ')' : ''}</td>` : ''}
         <td>${ver}</td>
         <td>${acc}</td>
       </tr>`;
@@ -77,26 +143,32 @@ const hayExpediente = (function () {
       if (!sel || !lista) return;
       const [tipo, id] = sel.value.split(':');
       const url = `${cfg.api}?action=list_mine&tipo_entidad=${encodeURIComponent(tipo)}&id_entidad=${encodeURIComponent(id)}`;
-      const data = await fetch(url, { credentials: 'same-origin' }).then((r) => r.json());
-      if (data.status !== 'ok' || !data.expedientes || !data.expedientes[0]) {
-        msg(msgEl, data.message || 'No se pudo cargar', false);
-        return;
-      }
-      renderItems(lista, data.expedientes[0].items, cfg.stream, { upload: true });
-      lista.querySelectorAll('.exp-upload-form').forEach((form) => {
-        form.addEventListener('submit', async (ev) => {
-          ev.preventDefault();
-          const fd = new FormData(form);
-          fd.append('action', 'upload');
-          fd.append('id_requisito', form.dataset.req);
-          fd.append('id_hay_area', form.dataset.area || '0');
-          fd.append('tipo_entidad', tipo);
-          fd.append('id_entidad', id);
-          const d = await postForm(cfg.api, fd);
-          msg(msgEl, d.message, d.status === 'ok');
-          if (d.status === 'ok') load();
+      try {
+        const data = await fetch(url, { credentials: 'same-origin' }).then((r) => r.json());
+        if (data.status !== 'ok' || !data.expedientes || !data.expedientes[0]) {
+          msg(msgEl, data.message || 'No se pudo cargar', false);
+          lista.innerHTML = '';
+          return;
+        }
+        renderItems(lista, data.expedientes[0].items || [], cfg.stream, { upload: true });
+        lista.querySelectorAll('.exp-upload-form').forEach((form) => {
+          form.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(form);
+            fd.append('action', 'upload');
+            fd.append('id_requisito', form.dataset.req);
+            fd.append('id_hay_area', form.dataset.area || '0');
+            fd.append('tipo_entidad', tipo);
+            fd.append('id_entidad', id);
+            const d = await postForm(cfg.api, fd);
+            msg(msgEl, d.message, d.status === 'ok');
+            if (d.status === 'ok') load();
+          });
         });
-      });
+      } catch (err) {
+        msg(msgEl, 'No se pudo mostrar el expediente. Recargue la página.', false);
+        lista.innerHTML = '';
+      }
     }
 
     sel?.addEventListener('change', load);
