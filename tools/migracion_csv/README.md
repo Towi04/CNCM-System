@@ -33,12 +33,12 @@ si prefiere extraer en su PC. En el Portal también hay **CSV de ejemplo**
 ## Claves de especialidad HAY (`clave_especialidad`)
 
 Esto es el **catálogo de especialidad**, no la clave del grupo (IS1, CK3…).
-HAY genera la clave de grupo al importar. Puede usar la clave larga o el atajo:
+HAY genera la clave de grupo al importar. Use las claves canónicas del catálogo:
 
-| Atajo | Clave catálogo | Uso |
-|-------|----------------|-----|
-| `I` | `ING` | Inglés adulto |
-| `C` | `COMP` (o COMP25/24) | Informática adulto |
+| Clave catálogo | Alias legado aceptado | Uso |
+|----------------|----------------------|-----|
+| `I` | `ING`, `INGLES` | Inglés adulto |
+| `C` | `COMP`, `COMP25`, `COMP24` | Informática adulto |
 | `IK` | `ING-K` | Inglés infantil |
 | `CK` | `COMP-K` | Computación infantil |
 | `PA` | `PREP-AB` | Preparatoria abierta |
@@ -46,9 +46,9 @@ HAY genera la clave de grupo al importar. Puede usar la clave larga o el atajo:
 | `EI` | `ING-EXT` | Extensivo inglés |
 | `EC` | `COMP-EXT` | Extensivo informática |
 
-También valen `ING`, `ING-K`, `COMP`, `COMP-K`, etc. Fechas: `YYYY-MM-DD` o Excel MX `DD/MM/YYYY`.
+Los alias se normalizan a la clave canónica al previsualizar/importar (ya no aparecen como `ING (CSV)` / `COMP (CSV)` si existe `I`/`C`/`IK`/`CK`). Fechas: `YYYY-MM-DD` o Excel MX `DD/MM/YYYY`.
 
-Kids: `infantil=1` + `IK`/`CK` (o `ING-K`), o la misma `clave_legado` en 2 filas
+Kids: `infantil=1` + `IK`/`CK`, o la misma `clave_legado` en 2 filas
 (1ª inglés, 2ª cómputo) con distinto horario/aula. HAY crea la pareja `IK{n}+CK{n}`.
 Alumnos de ese grupo se inscriben en **ambas** materias (dual).
 
@@ -76,7 +76,7 @@ Alumnos de ese grupo se inscriben en **ambas** materias (dual).
 
 ### 03_grupos
 
-De BD + edición: `clave_especialidad` (obligatoria en adultos; en kids basta `ING-K` o 2 filas repetidas),
+De BD + edición: `clave_especialidad` (obligatoria en adultos; en kids basta `IK`/`CK` o 2 filas repetidas),
 `aula_codigo`, `profesor_sugerido` / `profesor_username`, `dias_clase`, `hora_inicio`,
 `fecha_inicio_estimada`, `clave_fase_estimada`.
 
@@ -84,7 +84,7 @@ En HAY (Vista previa) el profesor se elige en un **desplegable**; por defecto qu
 parecido al CSV (sin importar acentos/mayúsculas). Corrija ahí si el match es solo aproximado.
 
 Columna `infantil`: `0` = adulto, `1` = kids (se respeta en vista previa e import).
-Pareja kids con horarios distintos: `infantil=1` (o especialidad `ING-K`/`COMP-K`) y, si aplica,
+Pareja kids con horarios distintos: `infantil=1` (o especialidad `IK`/`CK`) y, si aplica,
 duplicar la misma `clave_legado` (1ª = inglés, 2ª = cómputo) cambiando `hora_inicio` /
 `dias_clase` / `aula_codigo`. Con `infantil=0` **no** se crea pareja kids aunque la clave se repita.
 El id interno de BD (`id_grupo_legado`) es opcional; el enlace operativo es la **clave**.
@@ -151,9 +151,9 @@ El import **ya no inventa la fecha de hoy** si falta o no parsea: la fila falla 
 Grupos con fecha ≤ hoy quedan en `iniciado`; futuros en `programado` (la vista de apertura
 solo marca *pendiente de autorización* cuando el inicio está cerca).
 
-Kids: 2 filas con la **misma** `clave_legado` (una `IK`/`ING-K`, otra `CK`/`COMP-K`) → **1** pareja
+Kids: 2 filas con la **misma** `clave_legado` (una `IK`, otra `CK`) → **1** pareja
 HAY (`IK{n}` + `CK{n}` = 2 grupos). Si solo sube la fila CK sin su IK, se omite (no se duplica).
-Una sola fila `ING-K` aún parte 2h+2h. Al comparar totales: adultos 1:1; cada pareja kids = 2 grupos HAY.
+Una sola fila `IK` aún parte 2h+2h. Al comparar totales: adultos 1:1; cada pareja kids = 2 grupos HAY.
 
 ## Reintentar grupos mal importados
 

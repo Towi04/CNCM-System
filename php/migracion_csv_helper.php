@@ -292,7 +292,7 @@ function migracion_csv_resolver_plantel(PDO $pdo, string $slugOrName, ?int $forz
 }
 
 /**
- * Atajos de área (I/C/IK/CK…) → clave de catálogo de especialidades (ING/COMP/ING-K…).
+ * Alias legados (ING/COMP/ING-K…) → clave canónica del catálogo HAY (I/C/IK/CK…).
  * Las claves de grupo (IS1, CK3…) las genera HAY; no van en clave_especialidad.
  */
 function migracion_csv_normalizar_clave_especialidad(string $raw): string
@@ -303,35 +303,49 @@ function migracion_csv_normalizar_clave_especialidad(string $raw): string
         return '';
     }
     static $map = [
-        'I' => 'ING',
-        'INGLES' => 'ING',
-        'C' => 'COMP',
-        'COMPU' => 'COMP',
-        'COMPUTACION' => 'COMP',
-        'INFORMATICA' => 'COMP',
-        'IK' => 'ING-K',
-        'CK' => 'COMP-K',
-        'K' => 'ING-K',
-        'INGLES-K' => 'ING-K',
-        'INGLES_K' => 'ING-K',
-        'COMPUTACION-K' => 'COMP-K',
-        'COMPUTACION_K' => 'COMP-K',
-        'PA' => 'PREP-AB',
-        'PREPA' => 'PREP-AB',
-        'PREPA-AB' => 'PREP-AB',
-        'PREPA-ABIERTA' => 'PREP-AB',
-        'PE' => 'PREP-ESC',
-        'PREPA-ESC' => 'PREP-ESC',
-        'EI' => 'ING-EXT',
-        'EIS' => 'ING-EXT',
-        'EC' => 'COMP-EXT',
+        // Inglés / cómputo adultos
+        'ING' => 'I',
+        'INGLES' => 'I',
+        'I' => 'I',
+        'COMP' => 'C',
+        'COMP25' => 'C',
+        'COMP24' => 'C',
+        'COMPU' => 'C',
+        'COMPUTACION' => 'C',
+        'INFORMATICA' => 'C',
+        'C' => 'C',
+        // Kids
+        'ING-K' => 'IK',
+        'INGLES-K' => 'IK',
+        'INGLES_K' => 'IK',
+        'K' => 'IK',
+        'IK' => 'IK',
+        'COMP-K' => 'CK',
+        'COMPUTACION-K' => 'CK',
+        'COMPUTACION_K' => 'CK',
+        'CK' => 'CK',
+        // Prep / extensivo
+        'PREP-AB' => 'PA',
+        'PREPA' => 'PA',
+        'PREPA-AB' => 'PA',
+        'PREPA-ABIERTA' => 'PA',
+        'PA' => 'PA',
+        'PREP-ESC' => 'PE',
+        'PREPA-ESC' => 'PE',
+        'PE' => 'PE',
+        'ING-EXT' => 'EI',
+        'EI' => 'EI',
+        'EIS' => 'EI',
+        'COMP-EXT' => 'EC',
+        'EC' => 'EC',
+        'ING-K-EXT' => 'IK',
     ];
 
     return $map[$c] ?? $c;
 }
 
 /**
- * Candidatos de clave de especialidad a buscar en catálogo (incluye atajos y años COMP24/25).
+ * Candidatos a buscar en catálogo: canónica primero, luego alias legados.
  *
  * @return list<string>
  */
@@ -343,14 +357,14 @@ function migracion_csv_candidatos_especialidad(string $clave): array
     }
     $out = [$clave];
     $extra = match ($clave) {
-        'ING' => ['I', 'INGLES'],
-        'COMP' => ['C', 'COMP25', 'COMP24', 'COMPUTACION', 'INFORMATICA'],
-        'ING-K' => ['IK', 'INGLES-K', 'INGLES_K'],
-        'COMP-K' => ['CK', 'COMPUTACION-K'],
-        'PREP-AB' => ['PA', 'PREPA-ABIERTA'],
-        'PREP-ESC' => ['PE', 'PREPA-ESC'],
-        'ING-EXT' => ['EI', 'EIS'],
-        'COMP-EXT' => ['EC'],
+        'I' => ['ING', 'INGLES'],
+        'C' => ['COMP', 'COMP25', 'COMP24', 'COMPUTACION', 'INFORMATICA'],
+        'IK' => ['ING-K', 'INGLES-K', 'INGLES_K', 'K'],
+        'CK' => ['COMP-K', 'COMPUTACION-K', 'COMPUTACION_K'],
+        'PA' => ['PREP-AB', 'PREPA-ABIERTA', 'PREPA'],
+        'PE' => ['PREP-ESC', 'PREPA-ESC'],
+        'EI' => ['ING-EXT', 'EIS'],
+        'EC' => ['COMP-EXT'],
         default => [],
     };
     foreach ($extra as $e) {
@@ -362,33 +376,76 @@ function migracion_csv_candidatos_especialidad(string $clave): array
     return $out;
 }
 
-function migracion_csv_resolver_especialidad(PDO $pdo, string $clave): ?int
+/**
+ * Resuelve id + clave real del catálogo (prefiere I/C/IK/CK si existen).
+ *
+ * @return array{id_especialidad:int,clave:string}|null
+ */
+function migracion_csv_resolver_especialidad_row(PDO $pdo, string $clave): ?array
 {
     $candidatos = migracion_csv_candidatos_especialidad($clave);
     if ($candidatos === []) {
         return null;
     }
+    $preferidas = ['I', 'C', 'IK', 'CK', 'PA', 'PE', 'EI', 'EC'];
     $st = $pdo->prepare(
-        'SELECT id_especialidad FROM especialidades WHERE activo = 1 AND UPPER(clave) = ? LIMIT 1'
+        'SELECT id_especialidad, clave FROM especialidades WHERE activo = 1 AND UPPER(clave) = ? LIMIT 1'
     );
+    $encontradas = [];
     foreach ($candidatos as $c) {
         $st->execute([strtoupper($c)]);
-        $id = $st->fetchColumn();
-        if ($id !== false) {
-            return (int) $id;
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $encontradas[] = [
+                'id_especialidad' => (int) $row['id_especialidad'],
+                'clave' => strtoupper(trim((string) $row['clave'])),
+            ];
         }
     }
-    // Sin filtro activo (por si el catálogo no marca activo)
-    $st2 = $pdo->prepare('SELECT id_especialidad FROM especialidades WHERE UPPER(clave) = ? LIMIT 1');
-    foreach ($candidatos as $c) {
-        $st2->execute([strtoupper($c)]);
-        $id = $st2->fetchColumn();
-        if ($id !== false) {
-            return (int) $id;
+    if ($encontradas === []) {
+        $st2 = $pdo->prepare('SELECT id_especialidad, clave FROM especialidades WHERE UPPER(clave) = ? LIMIT 1');
+        foreach ($candidatos as $c) {
+            $st2->execute([strtoupper($c)]);
+            $row = $st2->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $encontradas[] = [
+                    'id_especialidad' => (int) $row['id_especialidad'],
+                    'clave' => strtoupper(trim((string) $row['clave'])),
+                ];
+            }
+        }
+    }
+    if ($encontradas === []) {
+        return null;
+    }
+    foreach ($preferidas as $pref) {
+        foreach ($encontradas as $e) {
+            if ($e['clave'] === $pref) {
+                return $e;
+            }
         }
     }
 
-    return null;
+    return $encontradas[0];
+}
+
+function migracion_csv_resolver_especialidad(PDO $pdo, string $clave): ?int
+{
+    $row = migracion_csv_resolver_especialidad_row($pdo, $clave);
+
+    return $row ? (int) $row['id_especialidad'] : null;
+}
+
+/** Clave canónica según catálogo real (o normalizada si aún no existe). */
+function migracion_csv_clave_especialidad_catalogo(PDO $pdo, string $raw): string
+{
+    $norm = migracion_csv_normalizar_clave_especialidad($raw);
+    if ($norm === '') {
+        return '';
+    }
+    $row = migracion_csv_resolver_especialidad_row($pdo, $norm);
+
+    return $row ? $row['clave'] : $norm;
 }
 
 /**
@@ -448,27 +505,30 @@ function migracion_csv_parse_fecha(string $raw): string
 function migracion_csv_area_desde_clave_especialidad(string $claveEsp): array
 {
     $claveEsp = migracion_csv_normalizar_clave_especialidad($claveEsp);
-    $kids = in_array($claveEsp, ['ING-K', 'ING-K-EXT', 'COMP-K'], true)
-        || str_ends_with($claveEsp, '-K')
-        || $claveEsp === 'IK'
-        || $claveEsp === 'CK';
+    $kids = in_array($claveEsp, ['IK', 'CK'], true)
+        || in_array($claveEsp, ['ING-K', 'ING-K-EXT', 'COMP-K'], true)
+        || str_ends_with($claveEsp, '-K');
     $area = 'I';
     if ($kids) {
         $area = 'K';
-    } elseif (str_starts_with($claveEsp, 'COMP') || $claveEsp === 'C') {
+    } elseif ($claveEsp === 'C' || str_starts_with($claveEsp, 'COMP')) {
         $area = 'C';
-    } elseif (str_starts_with($claveEsp, 'PREP-AB') || $claveEsp === 'PA') {
+    } elseif ($claveEsp === 'PA' || str_starts_with($claveEsp, 'PREP-AB')) {
         $area = 'PA';
-    } elseif (str_starts_with($claveEsp, 'PREP') || $claveEsp === 'PE') {
+    } elseif ($claveEsp === 'PE' || str_starts_with($claveEsp, 'PREP')) {
         $area = 'PE';
+    } elseif ($claveEsp === 'EC') {
+        $area = 'C';
+    } elseif ($claveEsp === 'EI') {
+        $area = 'I';
     }
-    $ext = str_contains($claveEsp, 'EXT');
+    $ext = $claveEsp === 'EI' || $claveEsp === 'EC' || str_contains($claveEsp, 'EXT');
 
     return ['area' => $area, 'extensivo' => $ext, 'kids' => $kids];
 }
 
 /**
- * Asegura especialidades infantiles mínimas si el catálogo no las tiene.
+ * Asegura especialidades infantiles mínimas (claves canónicas IK / CK).
  */
 function migracion_csv_asegurar_especialidades_kids(PDO $pdo): void
 {
@@ -476,8 +536,8 @@ function migracion_csv_asegurar_especialidades_kids(PDO $pdo): void
         catalog_ensure_schema($pdo);
     }
     $defs = [
-        ['ING-K', 'Inglés Infantil', 'kids'],
-        ['COMP-K', 'Computación Infantil', 'kids'],
+        ['IK', 'Inglés Infantil', 'kids'],
+        ['CK', 'Computación Infantil', 'kids'],
     ];
     foreach ($defs as [$clave, $nombre, $mod]) {
         if (migracion_csv_resolver_especialidad($pdo, $clave) !== null) {
@@ -641,13 +701,13 @@ function migracion_csv_preview_grupos(
             continue;
         }
         $claveEspRawR = strtoupper(trim((string) ($rr['clave_especialidad'] ?? '')));
-        $claveEspR = migracion_csv_normalizar_clave_especialidad($claveEspRawR);
+        $claveEspR = migracion_csv_clave_especialidad_catalogo($pdo, $claveEspRawR);
         $flagInfantilR = migracion_csv_parse_flag01($rr['infantil'] ?? null);
         $metaR = $claveEspR !== ''
             ? migracion_csv_area_desde_clave_especialidad($claveEspR)
             : ['area' => 'I', 'extensivo' => false, 'kids' => false];
         if ($claveEspR === '' && $flagInfantilR === true) {
-            $claveEspR = 'ING-K';
+            $claveEspR = migracion_csv_clave_especialidad_catalogo($pdo, 'IK');
             $metaR = migracion_csv_area_desde_clave_especialidad($claveEspR);
         }
         $rowKeyR = migracion_csv_grupo_row_key($rr, (int) $idx);
@@ -742,11 +802,11 @@ function migracion_csv_preview_grupos(
         $idLeg = trim((string) ($r['id_grupo_legado'] ?? ''));
         $claveLeg = trim((string) ($r['clave_legado'] ?? ''));
         $claveEspRaw = strtoupper(trim((string) ($r['clave_especialidad'] ?? '')));
-        $claveEsp = migracion_csv_normalizar_clave_especialidad($claveEspRaw);
+        $claveEsp = migracion_csv_clave_especialidad_catalogo($pdo, $claveEspRaw);
         $flagInfantil = migracion_csv_parse_flag01($r['infantil'] ?? null);
         $metaKids = $claveEsp !== '' ? migracion_csv_area_desde_clave_especialidad($claveEsp) : ['kids' => false];
         if ($claveEsp === '' && $flagInfantil === true) {
-            $claveEsp = 'ING-K';
+            $claveEsp = migracion_csv_clave_especialidad_catalogo($pdo, 'IK');
             $metaKids = migracion_csv_area_desde_clave_especialidad($claveEsp);
         }
         $rowKey = migracion_csv_grupo_row_key($r, $globalIdx);
@@ -805,7 +865,7 @@ function migracion_csv_preview_grupos(
             }
         }
 
-        // En pareja CSV la especialidad puede ir vacía (se asume ING-K / COMP-K)
+        // En pareja CSV la especialidad puede ir vacía (se asume IK / CK)
         if ($claveEsp === '' && !$esParejaCsv && !$esKids) {
             $espEstado = 'falta';
             $faltanEsp++;
@@ -818,7 +878,7 @@ function migracion_csv_preview_grupos(
             if (!$ya) {
                 $accion = 'corregir especialidad';
             }
-            $errores[] = "Línea {$line}: especialidad {$claveEsp} no existe en HAY";
+            $errores[] = "Línea {$line}: especialidad {$claveEsp} no existe en HAY (use I/C/IK/CK/PA/PE)";
         }
 
         $fechaRawPrev = trim((string) ($r['fecha_inicio_estimada'] ?? ''));
@@ -1604,7 +1664,7 @@ function migracion_csv_filas_son_kids(array $filasNormalizadas, int $nFilas): bo
  *
  * @return array<string, mixed>|null
  */
-function migracion_csv_grupo_normalizar_fila(array $r, int $line, array $overrides): ?array
+function migracion_csv_grupo_normalizar_fila(PDO $pdo, array $r, int $line, array $overrides): ?array
 {
     $idLeg = migracion_csv_norm_id_legado((string) ($r['id_grupo_legado'] ?? ''));
     $r['id_grupo_legado'] = $idLeg;
@@ -1614,9 +1674,9 @@ function migracion_csv_grupo_normalizar_fila(array $r, int $line, array $overrid
         $r['clave_especialidad'] = $ovEsp;
     }
     $flagInfantil = migracion_csv_parse_flag01($r['infantil'] ?? null);
-    $claveEsp = migracion_csv_normalizar_clave_especialidad((string) ($r['clave_especialidad'] ?? ''));
+    $claveEsp = migracion_csv_clave_especialidad_catalogo($pdo, (string) ($r['clave_especialidad'] ?? ''));
     if ($claveEsp === '' && $flagInfantil === true) {
-        $claveEsp = 'ING-K';
+        $claveEsp = migracion_csv_clave_especialidad_catalogo($pdo, 'IK');
     }
     $r['clave_especialidad'] = $claveEsp;
     $metaEsp = $claveEsp !== '' ? migracion_csv_area_desde_clave_especialidad($claveEsp) : ['area' => 'I', 'extensivo' => false, 'kids' => false];
@@ -1724,6 +1784,22 @@ function migracion_csv_grupo_aplicar_horario_aula(
     }
 }
 
+/** ¿Clave de especialidad (canónica o alias) es de computación? */
+function migracion_csv_esp_es_computacion(string $clave): bool
+{
+    $c = migracion_csv_normalizar_clave_especialidad($clave);
+
+    return in_array($c, ['C', 'CK', 'EC'], true) || str_starts_with($c, 'COMP');
+}
+
+/** ¿Clave de especialidad (canónica o alias) es de inglés? */
+function migracion_csv_esp_es_ingles(string $clave): bool
+{
+    $c = migracion_csv_normalizar_clave_especialidad($clave);
+
+    return in_array($c, ['I', 'IK', 'EI'], true) || str_starts_with($c, 'ING');
+}
+
 /**
  * Decide qué fila es inglés vs computación en una pareja de 2 filas.
  *
@@ -1736,10 +1812,10 @@ function migracion_csv_kids_ordenar_filas(array $pair): array
     $b = $pair[1];
     $espA = (string) ($a['_clave_esp'] ?? '');
     $espB = (string) ($b['_clave_esp'] ?? '');
-    if (str_starts_with($espB, 'ING') && str_starts_with($espA, 'COMP')) {
+    if (migracion_csv_esp_es_ingles($espB) && migracion_csv_esp_es_computacion($espA)) {
         return [$b, $a];
     }
-    if (str_starts_with($espA, 'COMP') && !str_starts_with($espB, 'COMP')) {
+    if (migracion_csv_esp_es_computacion($espA) && !migracion_csv_esp_es_computacion($espB)) {
         return [$b, $a];
     }
     // Por defecto: 1ª fila = inglés, 2ª = computación (08:00 aula / 10:00 lab)
@@ -1776,7 +1852,7 @@ function migracion_csv_importar_grupos(PDO $pdo, array $rows, ?int $forzarPlante
     $grupos = [];
     foreach ($rows as $i => $r) {
         $line = $i + 2;
-        $norm = migracion_csv_grupo_normalizar_fila($r, $line, $overrides);
+        $norm = migracion_csv_grupo_normalizar_fila($pdo, $r, $line, $overrides);
         if ($norm === null) {
             continue;
         }
@@ -1854,10 +1930,10 @@ function migracion_csv_importar_grupos(PDO $pdo, array $rows, ?int $forzarPlante
                         $errores[] = "Línea {$line}: clave legado repetida {$nFilas} veces; se usaron las 2 primeras (inglés/cómputo)";
                     }
                 } else {
-                    // Una sola fila: solo ING-K parte 2h+2h. CK sola NO crea pareja (evita duplicar
+                    // Una sola fila: solo IK parte 2h+2h. CK sola NO crea pareja (evita duplicar
                     // cuando la fila IK no se agrupó por clave/plantel distinto).
                     $espPrim = strtoupper((string) ($ing['_clave_esp'] ?? ''));
-                    $esSoloComp = str_starts_with($espPrim, 'COMP') || $espPrim === 'CK';
+                    $esSoloComp = migracion_csv_esp_es_computacion($espPrim);
                     if ($esSoloComp) {
                         $claveLegMsg = (string) ($ing['_clave_anterior'] ?? $ing['clave_legado'] ?? '');
                         $errores[] = "Línea {$line}: fila cómputo kids"
@@ -1866,7 +1942,7 @@ function migracion_csv_importar_grupos(PDO $pdo, array $rows, ?int $forzarPlante
                             . ' Suba ambas filas (IK y CK) con la misma clave_legado.';
                         continue;
                     }
-                    // Una sola fila ING-K: bloque continuo 2h + 2h el mismo día
+                    // Una sola fila IK: bloque continuo 2h + 2h el mismo día
                     $ingRow = $ing;
                     $compRow = $ing;
                     $hi = (string) $ingRow['_hora_ini'];
@@ -1879,8 +1955,8 @@ function migracion_csv_importar_grupos(PDO $pdo, array $rows, ?int $forzarPlante
                 }
 
                 $claveEspIng = (string) ($ing['_clave_esp'] ?? '');
-                if ($claveEspIng === '' || str_starts_with($claveEspIng, 'COMP')) {
-                    $claveEspIng = 'ING-K';
+                if ($claveEspIng === '' || migracion_csv_esp_es_computacion($claveEspIng)) {
+                    $claveEspIng = 'IK';
                 }
                 $idProf = migracion_csv_resolver_profesor_fila($pdo, $idPlantel, $ing);
                 if ($idProf === null) {
@@ -2125,9 +2201,9 @@ function migracion_csv_pares_desde_filas_grupo(array $rows): array
     foreach ($rows as $row) {
         $esp = strtoupper(trim((string) ($row['esp_clave'] ?? '')));
         $cl = strtoupper(trim((string) ($row['clave'] ?? '')));
-        if (str_starts_with($esp, 'COMP') || str_starts_with($cl, 'CK')) {
+        if (migracion_csv_esp_es_computacion($esp) || str_starts_with($cl, 'CK')) {
             $idComp = (int) $row['id_grupo'];
-        } elseif (str_starts_with($esp, 'ING') || str_starts_with($cl, 'IK')) {
+        } elseif (migracion_csv_esp_es_ingles($esp) || str_starts_with($cl, 'IK')) {
             $idIng = (int) $row['id_grupo'];
         }
     }
