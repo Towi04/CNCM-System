@@ -342,16 +342,27 @@ function expediente_documental_entidades_usuario(PDO $pdo, int $idUsuario): arra
 {
     $out = [];
     $st = $pdo->prepare(
-        'SELECT id_usuario, nombre, apellido, rol FROM usuarios WHERE id_usuario = ? LIMIT 1'
+        'SELECT id_usuario, nombre, apellido, rol, id_rol FROM usuarios WHERE id_usuario = ? LIMIT 1'
     );
     $st->execute([$idUsuario]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
     if ($u) {
+        $rol = '';
+        if (function_exists('rbac_resolver_rol_cuenta')) {
+            $rol = rbac_resolver_rol_cuenta($pdo, $u);
+        } elseif (function_exists('rbac_normalizar_rol_clave')) {
+            $rol = rbac_normalizar_rol_clave((string) ($u['rol'] ?? ''));
+        } else {
+            $rol = strtolower(trim((string) ($u['rol'] ?? '')));
+        }
+        if ($rol === '' && function_exists('rbac_rol_efectivo')) {
+            $rol = rbac_rol_efectivo();
+        }
         $out[] = [
             'tipo' => 'usuario',
             'id' => (int) $u['id_usuario'],
             'label' => trim(($u['nombre'] ?? '') . ' ' . ($u['apellido'] ?? '')) . ' (personal)',
-            'rol' => (string) ($u['rol'] ?? ''),
+            'rol' => $rol !== '' ? $rol : 'profesor',
         ];
     }
 
@@ -394,13 +405,20 @@ function expediente_documental_entidades_usuario(PDO $pdo, int $idUsuario): arra
 /** @return list<string> */
 function expediente_documental_categorias_entidad(string $tipoEntidad, string $rol = ''): array
 {
+    if ($rol !== '' && function_exists('rbac_normalizar_rol_clave')) {
+        $rol = rbac_normalizar_rol_clave($rol);
+    } else {
+        $rol = strtolower(trim($rol));
+    }
+
     $cats = ['general'];
     if ($tipoEntidad === 'prospecto') {
         $cats[] = 'candidato_profesor';
     } elseif ($tipoEntidad === 'alumno') {
         $cats[] = 'alumno_sep';
     } elseif ($tipoEntidad === 'usuario') {
-        if ($rol === 'profesor') {
+        // Docentes (profesor / coordinación académica) ven requisitos de profesor contratado.
+        if (in_array($rol, ['profesor', 'coordinador', 'coordinacion'], true)) {
             $cats[] = 'profesor';
             $cats[] = 'candidato_profesor';
         } elseif ($rol !== '' && $rol !== 'alumno') {
