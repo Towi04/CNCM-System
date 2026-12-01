@@ -99,10 +99,6 @@ $dias = ['0' => 'Dom', '1' => 'Lun', '2' => 'Mar', '3' => 'Mié', '4' => 'Jue', 
                     onclick="cargarSeccion('grupo_calificaciones', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
                     <i class="fas fa-clipboard-list"></i>
                   </button>
-                  <button type="button" class="btn-icon-only btn-icon-only--muted" title="Asistencia"
-                    onclick="cargarSeccion('asistencia'); window.__grupoSeleccionado=<?php echo (int)$g['id_grupo']; ?>;">
-                    <i class="fas fa-clipboard-check"></i>
-                  </button>
                   <button type="button" class="btn-icon-only btn-icon-only--muted" title="Planeación"
                     onclick="cargarSeccion('planeaciones')">
                     <i class="fas fa-book"></i>

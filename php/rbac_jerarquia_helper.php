@@ -257,7 +257,7 @@ function rbac_cap_profesor(): array
         'menu_tareas',
         'menu_preregistro',
         'menu_cert_preregistro',
-        'menu_asistencia',
+        // Sin menú Asistencias (lista, rondín, checada, correcciones).
         'menu_grupos',
         'menu_asesorias',
         // Exámenes / banco: solo coordinación o supervisión (no profesor).
@@ -265,8 +265,6 @@ function rbac_cap_profesor(): array
         'menu_matriz_entrenamiento',
         'menu_soporte',
         'menu_calendario_consulta',
-        'asistencia_lista_grupo',
-        // Checada/registro de asistencia de terceros: recepción/coordinación/supervisión.
         'menu_tutor',
         'tutor_usar',
         'menu_mi_expediente',
@@ -378,8 +376,8 @@ function rbac_db_asegurar_jerarquia_roles(PDO $pdo): void
         return;
     }
 
-    // v4: profesor sin menu_examenes ni asistencia_checada.
-    $flag = hay_meta_get($pdo, 'rbac_jerarquia_v4_done');
+    // v5: profesor sin menú Asistencias completo.
+    $flag = hay_meta_get($pdo, 'rbac_jerarquia_v5_done');
     $asesor = rbac_rol_por_clave($pdo, 'asesor');
     $privCount = 0;
     if ($asesor) {
@@ -397,7 +395,7 @@ function rbac_db_asegurar_jerarquia_roles(PDO $pdo): void
     }
 
     if ($flag === '1' && $privCount === 0) {
-        hay_meta_set($pdo, 'rbac_jerarquia_v4_done', '0');
+        hay_meta_set($pdo, 'rbac_jerarquia_v5_done', '0');
     }
 
     rbac_db_sincronizar_jerarquia_roles($pdo);
@@ -409,7 +407,7 @@ function rbac_db_asegurar_jerarquia_roles(PDO $pdo): void
 /** Reemplaza privilegios de roles del sistema según la jerarquía actual. */
 function rbac_db_sincronizar_jerarquia_roles(PDO $pdo): void
 {
-    if (!function_exists('hay_meta_get') || hay_meta_get($pdo, 'rbac_jerarquia_v4_done') === '1') {
+    if (!function_exists('hay_meta_get') || hay_meta_get($pdo, 'rbac_jerarquia_v5_done') === '1') {
         return;
     }
 
@@ -434,7 +432,7 @@ function rbac_db_sincronizar_jerarquia_roles(PDO $pdo): void
         }
     }
 
+    hay_meta_set($pdo, 'rbac_jerarquia_v5_done', '1');
     hay_meta_set($pdo, 'rbac_jerarquia_v4_done', '1');
-    // Compat: marca v3 también para scripts/diagnósticos antiguos.
     hay_meta_set($pdo, 'rbac_jerarquia_v3_done', '1');
 }

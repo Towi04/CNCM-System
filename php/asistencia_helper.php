@@ -166,7 +166,7 @@ function asistencia_puede_tomar(): bool
         return rbac_cap('asistencia_lista_grupo');
     }
     $rol = function_exists('rbac_rol_efectivo') ? rbac_rol_efectivo() : ($_SESSION['rol'] ?? '');
-    return in_array($rol, ['admin', 'gerente', 'profesor', 'supervisor'], true);
+    return in_array($rol, ['admin', 'gerente', 'supervisor', 'coordinador', 'coordinacion', 'director'], true);
 }
 
 function asistencia_puede_movil(): bool

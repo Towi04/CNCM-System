@@ -397,7 +397,7 @@ function rbac_cap(string $cap): bool
     }
 
     static $asistencia = [
-        'asistencia_lista_grupo' => ['admin', 'director', 'profesor', 'supervisor', 'coordinador'],
+        'asistencia_lista_grupo' => ['admin', 'director', 'supervisor', 'coordinador'],
         'asistencia_movil' => ['admin', 'director', 'supervisor'],
         'asistencia_puntualidad' => ['admin', 'director', 'supervisor'],
         'asistencia_personal_manual' => ['director', 'supervisor'],
