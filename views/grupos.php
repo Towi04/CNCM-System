@@ -53,6 +53,9 @@ $sql = "
     g.clave,
     g.fecha_inicio,
     g.codigo_horario,
+    g.codigo_area,
+    g.es_extensivo,
+    g.es_personalizado,
     g.id_fase_actual,
     g.fusiones_total,
     g.fusion_desfase,
@@ -78,9 +81,47 @@ $sql = "
   ORDER BY g.fecha_inicio DESC, g.clave ASC
   LIMIT {$perPage} OFFSET {$offset}
 ";
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+try {
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    // BD sin columnas codigo_area / es_*: listado básico.
+    $sqlBasic = "
+      SELECT
+        g.id_grupo,
+        g.clave,
+        g.fecha_inicio,
+        g.codigo_horario,
+        g.id_fase_actual,
+        g.fusiones_total,
+        g.fusion_desfase,
+        g.id_especialidad,
+        g.estado_apertura,
+        g.pospuestos,
+        (SELECT COUNT(*) FROM alumno_grupos ag
+         INNER JOIN alumnos a ON a.id_alumno = ag.id_alumno AND a.id_plantel = g.id_plantel
+         WHERE ag.id_grupo = g.id_grupo AND ag.activo = 1) AS total_alumnos,
+        (
+          SELECT COUNT(*) FROM grupo_plan_periodo gp
+          WHERE gp.id_grupo = g.id_grupo AND gp.pendiente_retomar = 1
+        ) AS plan_pendientes,
+        (
+          SELECT COUNT(DISTINCT asi.id_alumno)
+          FROM asistencias asi
+          WHERE asi.id_grupo = g.id_grupo
+            AND asi.presente = 1
+            AND asi.fecha >= (CURRENT_DATE - INTERVAL 30 DAY)
+        ) AS activos_30d
+      FROM grupos g
+      {$where}
+      ORDER BY g.fecha_inicio DESC, g.clave ASC
+      LIMIT {$perPage} OFFSET {$offset}
+    ";
+    $stmt = $pdo->prepare($sqlBasic);
+    $stmt->execute($params);
+    $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
 
 $puedePlan = function_exists('grupo_plan_puede_editar') && grupo_plan_puede_editar();
 $puedeCal = true;
@@ -248,11 +289,16 @@ $hasta = min($offset + $perPage, $totalGrupos);
               <?php endif; ?>
             </div>
             <div class="fase-acciones">
-              <?php if ($puedeDocentes): ?>
+              <?php
+              $mostrarDocentes = $puedeDocentes
+                  && function_exists('grupo_docente_mostrar_asignacion')
+                  && grupo_docente_mostrar_asignacion($g);
+              if ($mostrarDocentes):
+              ?>
                 <button type="button" class="btn-icon-only btn-icon-only--edit"
-                  title="Asignar docentes del grupo"
-                  data-tip="Asignar docentes del grupo (titular / por materia)"
-                  aria-label="Asignar docentes del grupo"
+                  title="Asignar docentes por materia"
+                  data-tip="Preparatoria / personalizado / extensivo: titular y docentes por materia"
+                  aria-label="Asignar docentes por materia"
                   onclick="cargarSeccion('grupo_docentes', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
                   <i class="fas fa-chalkboard-teacher"></i>
                 </button>
