@@ -2283,11 +2283,88 @@ function migracion_csv_resolver_grupos_para_alumno(
 }
 
 /**
- * @return array{ok:bool, message:string, creados?:int, vinculados?:int, errores?:list<string>}
+ * Normaliza número de control para emparejar filas duplicadas (doble especialidad).
  */
+function migracion_csv_norm_numero_control(string $nc): string
+{
+    $nc = strtoupper(trim($nc));
+    $nc = preg_replace('/\s+/', '', $nc) ?? $nc;
+
+    return $nc;
+}
+
 /**
- * Importa alumnos HAY (ficha + vínculo a grupo). Por defecto NO crea Google/Moodle/HAY login;
- * use Migración CSV → Re-provisionar mapeados cuando confirme que los datos están bien.
+ * Clave de identidad alumno dentro de un CSV (plantel + NC, o id legado).
+ */
+function migracion_csv_alumno_bucket_key(int $idPlantel, string $nc, string $idAlumnoLeg, int $fallbackLine): string
+{
+    $nc = migracion_csv_norm_numero_control($nc);
+    if ($nc !== '') {
+        return $idPlantel . '|nc:' . $nc;
+    }
+    $idAlumnoLeg = migracion_csv_norm_id_legado($idAlumnoLeg);
+    if ($idAlumnoLeg !== '') {
+        return $idPlantel . '|id:' . $idAlumnoLeg;
+    }
+
+    return $idPlantel . '|row:' . $fallbackLine;
+}
+
+/**
+ * Inscribe alumno en un grupo HAY + especialidad (idempotente).
+ *
+ * @param array<string,mixed> $grupo fila de grupos
+ */
+function migracion_csv_alumno_vincular_grupo(
+    PDO $pdo,
+    int $idAlumno,
+    array $grupo,
+    string $fecha,
+    string $formaPago
+): void {
+    $idGrupo = (int) ($grupo['id_grupo'] ?? 0);
+    if ($idAlumno <= 0 || $idGrupo <= 0) {
+        return;
+    }
+    $idFase = (int) ($grupo['id_fase_actual'] ?? 0) ?: null;
+    $pdo->prepare(
+        'INSERT INTO alumno_grupos (id_alumno, id_grupo, activo, fecha_inicio, id_fase_entrada, creado_en)
+         VALUES (?, ?, 1, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            activo = 1,
+            fecha_inicio = VALUES(fecha_inicio),
+            id_fase_entrada = COALESCE(VALUES(id_fase_entrada), id_fase_entrada)'
+    )->execute([$idAlumno, $idGrupo, $fecha, $idFase, $fecha . ' 09:00:00']);
+
+    $idEsp = (int) ($grupo['id_especialidad'] ?? 0);
+    if ($idEsp <= 0) {
+        return;
+    }
+    if (function_exists('pago_ensure_schema')) {
+        pago_ensure_schema($pdo);
+    }
+    try {
+        $chk = $pdo->prepare(
+            'SELECT id_alumno_especialidad FROM alumno_especialidades
+             WHERE id_alumno = ? AND id_especialidad = ? AND activo = 1 LIMIT 1'
+        );
+        $chk->execute([$idAlumno, $idEsp]);
+        if (!$chk->fetchColumn()) {
+            $pdo->prepare(
+                'INSERT INTO alumno_especialidades
+                 (id_alumno, id_especialidad, forma_pago, fecha_inscripcion, activo)
+                 VALUES (?,?,?,?,1)'
+            )->execute([$idAlumno, $idEsp, $formaPago, $fecha]);
+        }
+    } catch (Throwable $e) {
+        // esquema puede variar
+    }
+}
+
+/**
+ * Importa alumnos HAY (ficha + vínculo a grupo). Filas con el mismo NC y distinta
+ * clave_legado = un solo alumno inscrito en varios grupos/especialidades.
+ * Por defecto NO crea Google/Moodle/HAY login; use Re-provisionar mapeados después.
  *
  * @param list<array<string,mixed>> $rows
  * @return array{ok:bool,message:string,creados?:int,vinculados?:int,cuentas_ok?:int,cuentas_fail?:int,errores?:list<string>}
@@ -2308,20 +2385,19 @@ function migracion_csv_importar_alumnos(
     }
     $creados = 0;
     $vinculados = 0;
+    $multiGrupo = 0;
     $cuentasOk = 0;
     $cuentasFail = 0;
     $errores = [];
     /** @var array<string, true> $gruposFaltantes */
     $gruposFaltantes = [];
 
+    /** @var array<string, array{id_plantel:int,nc:string,id_al_leg:string,lines:list<int>,rows:list<array<string,mixed>>}> $buckets */
+    $buckets = [];
     foreach ($rows as $i => $r) {
         $line = $i + 2;
         $nc = trim((string) ($r['numero_control'] ?? ''));
         $nombres = trim((string) ($r['nombres'] ?? ''));
-        $apPat = trim((string) ($r['apellido_paterno'] ?? ''));
-        $apMat = trim((string) ($r['apellido_materno'] ?? ''));
-        $idGrupoLeg = migracion_csv_norm_id_legado((string) ($r['id_grupo_legado'] ?? ''));
-        $claveGrupoLeg = trim((string) ($r['clave_grupo_legado'] ?? $r['clave_legado'] ?? ''));
         if ($nombres === '' && $nc === '') {
             continue;
         }
@@ -2330,74 +2406,180 @@ function migracion_csv_importar_alumnos(
             $errores[] = "Línea {$line}: plantel no resuelto";
             continue;
         }
-        [$idGrupo, $idGrupoComp] = migracion_csv_resolver_grupos_para_alumno(
-            $pdo,
-            $idPlantel,
-            $idGrupoLeg,
-            $claveGrupoLeg
-        );
-        $gc = [];
-        if ($idGrupo === null || $idGrupo <= 0) {
-            $ref = $claveGrupoLeg !== '' ? $claveGrupoLeg : $idGrupoLeg;
-            $gruposFaltantes[$ref !== '' ? $ref : '(vacío)'] = true;
-            $extra = $claveGrupoLeg !== '' && $idGrupoLeg !== ''
-                ? " (clave={$claveGrupoLeg}, id={$idGrupoLeg})"
-                : '';
-            $errores[] = "Línea {$line}: grupo legado {$ref}{$extra} no está en el mapa HAY"
-                . ' — importe 03_grupos con esa misma clave_legado (filtro por clave, no por id interno)';
-            continue;
-        }
-        $gSt = $pdo->prepare('SELECT * FROM grupos WHERE id_grupo = ? LIMIT 1');
-        $gSt->execute([$idGrupo]);
-        $grupo = $gSt->fetch(PDO::FETCH_ASSOC);
-        if (!$grupo) {
-            $errores[] = "Línea {$line}: grupo HAY inexistente";
-            continue;
-        }
-        $idEsp = (int) ($grupo['id_especialidad'] ?? 0);
-        $fecha = migracion_csv_parse_fecha((string) ($r['fecha_inicio'] ?? ''));
-        if ($fecha === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha)) {
-            $fecha = substr((string) ($grupo['fecha_inicio'] ?? date('Y-m-d')), 0, 10);
-        }
-        $formaPago = strtolower(trim((string) ($r['forma_pago'] ?? 'mensual')));
-        if (!in_array($formaPago, ['mensual', 'semanal'], true)) {
-            $formaPago = 'mensual';
-        }
-        $idAsesor = null;
-        $idAsesorLeg = trim((string) ($r['id_asesor_legado'] ?? ''));
-        if ($idAsesorLeg !== '') {
-            $idAsesor = migracion_csv_map_get($pdo, 'usuario', $idAsesorLeg);
-        }
-
-        $idAlumno = null;
         $idAlLeg = trim((string) ($r['id_alumno_legado'] ?? ''));
-        if ($idAlLeg !== '') {
-            $idAlumno = migracion_csv_map_get($pdo, 'alumno', $idAlLeg);
+        $key = migracion_csv_alumno_bucket_key($idPlantel, $nc, $idAlLeg, $line);
+        if (!isset($buckets[$key])) {
+            $buckets[$key] = [
+                'id_plantel' => $idPlantel,
+                'nc' => migracion_csv_norm_numero_control($nc),
+                'id_al_leg' => migracion_csv_norm_id_legado($idAlLeg),
+                'lines' => [],
+                'rows' => [],
+            ];
         }
-        if (($idAlumno === null || $idAlumno <= 0) && $nc !== '') {
-            $st = $pdo->prepare(
-                'SELECT id_alumno FROM alumnos WHERE numero_control = ? AND id_plantel = ? LIMIT 1'
-            );
-            $st->execute([$nc, $idPlantel]);
-            $ex = $st->fetchColumn();
-            if ($ex !== false) {
-                $idAlumno = (int) $ex;
+        $buckets[$key]['lines'][] = $line;
+        $buckets[$key]['rows'][] = $r;
+        if ($buckets[$key]['nc'] === '' && $nc !== '') {
+            $buckets[$key]['nc'] = migracion_csv_norm_numero_control($nc);
+        }
+        if ($buckets[$key]['id_al_leg'] === '' && $idAlLeg !== '') {
+            $buckets[$key]['id_al_leg'] = migracion_csv_norm_id_legado($idAlLeg);
+        }
+    }
+
+    foreach ($buckets as $bucket) {
+        $idPlantel = (int) $bucket['id_plantel'];
+        $nc = (string) $bucket['nc'];
+        $idAlLeg = (string) $bucket['id_al_leg'];
+        $line = (int) ($bucket['lines'][0] ?? 0);
+        $lineLabel = implode(',', array_slice($bucket['lines'], 0, 5));
+        $filas = $bucket['rows'];
+        $primera = $filas[0];
+
+        // Fusionar datos de ficha (primera no vacía gana por campo)
+        $nombres = '';
+        $apPat = '';
+        $apMat = '';
+        $formaPago = 'mensual';
+        $email = '';
+        $tel1 = '';
+        $tel2 = '';
+        $dom = '';
+        $col = '';
+        $mun = '';
+        $cp = '';
+        $idAsesor = null;
+        foreach ($filas as $r) {
+            if ($nombres === '') {
+                $nombres = trim((string) ($r['nombres'] ?? ''));
+            }
+            if ($apPat === '') {
+                $apPat = trim((string) ($r['apellido_paterno'] ?? ''));
+            }
+            if ($apMat === '') {
+                $apMat = trim((string) ($r['apellido_materno'] ?? ''));
+            }
+            if ($email === '') {
+                $email = trim((string) ($r['email'] ?? ''));
+            }
+            if ($tel1 === '') {
+                $tel1 = migracion_csv_norm_telefono((string) ($r['telefono'] ?? ''));
+            }
+            if ($tel2 === '') {
+                $tel2 = migracion_csv_norm_telefono((string) ($r['telefono2'] ?? ''));
+            }
+            if ($dom === '') {
+                $dom = trim((string) ($r['domicilio'] ?? ''));
+            }
+            if ($col === '') {
+                $col = trim((string) ($r['colonia'] ?? ''));
+            }
+            if ($mun === '') {
+                $mun = trim((string) ($r['municipio'] ?? ''));
+            }
+            if ($cp === '') {
+                $cp = trim((string) ($r['codigo_postal'] ?? ''));
+            }
+            $fp = strtolower(trim((string) ($r['forma_pago'] ?? '')));
+            if (in_array($fp, ['mensual', 'semanal'], true)) {
+                $formaPago = $fp;
+            }
+            if ($idAsesor === null) {
+                $idAsesorLeg = trim((string) ($r['id_asesor_legado'] ?? ''));
+                if ($idAsesorLeg !== '') {
+                    $idAsesor = migracion_csv_map_get($pdo, 'usuario', $idAsesorLeg);
+                }
+            }
+            $idLegRow = migracion_csv_norm_id_legado((string) ($r['id_alumno_legado'] ?? ''));
+            if ($idAlLeg === '' && $idLegRow !== '') {
+                $idAlLeg = $idLegRow;
             }
         }
 
+        /** @var array<int, array{grupo:array<string,mixed>,fecha:string}> $inscripciones */
+        $inscripciones = [];
+        foreach ($filas as $idxF => $r) {
+            $lineF = (int) ($bucket['lines'][$idxF] ?? $line);
+            $idGrupoLeg = migracion_csv_norm_id_legado((string) ($r['id_grupo_legado'] ?? ''));
+            $claveGrupoLeg = trim((string) ($r['clave_grupo_legado'] ?? $r['clave_legado'] ?? ''));
+            [$idGrupo, $idGrupoComp] = migracion_csv_resolver_grupos_para_alumno(
+                $pdo,
+                $idPlantel,
+                $idGrupoLeg,
+                $claveGrupoLeg
+            );
+            if ($idGrupo === null || $idGrupo <= 0) {
+                $ref = $claveGrupoLeg !== '' ? $claveGrupoLeg : $idGrupoLeg;
+                $gruposFaltantes[$ref !== '' ? $ref : '(vacío)'] = true;
+                $extra = $claveGrupoLeg !== '' && $idGrupoLeg !== ''
+                    ? " (clave={$claveGrupoLeg}, id={$idGrupoLeg})"
+                    : '';
+                $errores[] = "Línea {$lineF}: grupo legado {$ref}{$extra} no está en el mapa HAY"
+                    . ' — importe 03_grupos con esa misma clave_legado (filtro por clave, no por id interno)';
+                continue;
+            }
+            $idsGrupo = [$idGrupo];
+            if ($idGrupoComp && $idGrupoComp > 0) {
+                $idsGrupo[] = $idGrupoComp;
+            }
+            foreach ($idsGrupo as $gid) {
+                if (isset($inscripciones[$gid])) {
+                    continue;
+                }
+                $gSt = $pdo->prepare('SELECT * FROM grupos WHERE id_grupo = ? LIMIT 1');
+                $gSt->execute([$gid]);
+                $grupo = $gSt->fetch(PDO::FETCH_ASSOC);
+                if (!$grupo) {
+                    $errores[] = "Línea {$lineF}: grupo HAY #{$gid} inexistente";
+                    continue;
+                }
+                $fecha = migracion_csv_parse_fecha((string) ($r['fecha_inicio'] ?? ''));
+                if ($fecha === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha)) {
+                    $fecha = substr((string) ($grupo['fecha_inicio'] ?? date('Y-m-d')), 0, 10);
+                }
+                $inscripciones[$gid] = ['grupo' => $grupo, 'fecha' => $fecha];
+            }
+        }
+
+        if ($inscripciones === []) {
+            continue;
+        }
+        if (count($inscripciones) > 1) {
+            $multiGrupo++;
+        }
+
+        $grupoPrimario = null;
+        $fechaPrimaria = date('Y-m-d');
+        foreach ($inscripciones as $ins) {
+            $grupoPrimario = $ins['grupo'];
+            $fechaPrimaria = $ins['fecha'];
+            break;
+        }
+        $idGrupoPrimario = (int) ($grupoPrimario['id_grupo'] ?? 0);
+        $idEspPrimario = (int) ($grupoPrimario['id_especialidad'] ?? 0);
+
         try {
+            $idAlumno = null;
+            if ($idAlLeg !== '') {
+                $idAlumno = migracion_csv_map_get($pdo, 'alumno', $idAlLeg);
+            }
+            if (($idAlumno === null || $idAlumno <= 0) && $nc !== '') {
+                $st = $pdo->prepare(
+                    'SELECT id_alumno FROM alumnos WHERE numero_control = ? AND id_plantel = ? LIMIT 1'
+                );
+                $st->execute([$nc, $idPlantel]);
+                $ex = $st->fetchColumn();
+                if ($ex !== false) {
+                    $idAlumno = (int) $ex;
+                }
+            }
+
             if ($idAlumno === null || $idAlumno <= 0) {
                 if ($nc === '') {
                     $nc = function_exists('alumno_generar_numero_control')
                         ? alumno_generar_numero_control($pdo, $idPlantel)
                         : ('TMP' . time() . $line);
                 }
-                $tel1 = migracion_csv_norm_telefono((string) ($r['telefono'] ?? '')) ?: null;
-                $tel2 = migracion_csv_norm_telefono((string) ($r['telefono2'] ?? '')) ?: null;
-                $dom = trim((string) ($r['domicilio'] ?? '')) ?: null;
-                $col = trim((string) ($r['colonia'] ?? '')) ?: null;
-                $mun = trim((string) ($r['municipio'] ?? '')) ?: null;
-                $cp = trim((string) ($r['codigo_postal'] ?? '')) ?: null;
                 $pdo->prepare(
                     'INSERT INTO alumnos (
                         id_grupo, id_plantel, numero_control, nombre, apellido, nombres,
@@ -2407,7 +2589,7 @@ function migracion_csv_importar_alumnos(
                         fecha_alta, creado_en
                      ) VALUES (?,?,?,?,?,?,?,?,\'activo\',1,?,?,?,?,?,?,?,?,?,?,?)'
                 )->execute([
-                    $idGrupo,
+                    $idGrupoPrimario,
                     $idPlantel,
                     $nc,
                     $nombres,
@@ -2416,23 +2598,27 @@ function migracion_csv_importar_alumnos(
                     $apPat,
                     $apMat !== '' ? $apMat : null,
                     $formaPago,
-                    $idEsp ?: null,
-                    trim((string) ($r['email'] ?? '')) ?: null,
-                    $tel1,
-                    $tel2,
-                    $dom,
-                    $col,
-                    $mun,
-                    $cp,
-                    $fecha,
-                    $fecha . ' 09:00:00',
+                    $idEspPrimario ?: null,
+                    $email !== '' ? $email : null,
+                    $tel1 !== '' ? $tel1 : null,
+                    $tel2 !== '' ? $tel2 : null,
+                    $dom !== '' ? $dom : null,
+                    $col !== '' ? $col : null,
+                    $mun !== '' ? $mun : null,
+                    $cp !== '' ? $cp : null,
+                    $fechaPrimaria,
+                    $fechaPrimaria . ' 09:00:00',
                 ]);
                 $idAlumno = (int) $pdo->lastInsertId();
                 $creados++;
             } else {
+                // No pisar id_grupo/especialidad primaria si ya tiene valor: solo rellenar huecos.
                 $pdo->prepare(
-                    'UPDATE alumnos SET id_grupo=?, id_especialidad=?, estado=\'activo\', activo=1,
-                     forma_pago=?,
+                    'UPDATE alumnos SET
+                     id_grupo = COALESCE(NULLIF(id_grupo, 0), ?),
+                     id_especialidad = COALESCE(NULLIF(id_especialidad, 0), ?),
+                     estado=\'activo\', activo=1,
+                     forma_pago=COALESCE(NULLIF(forma_pago, \'\'), ?),
                      telefono=COALESCE(NULLIF(?, \'\'), telefono),
                      telefono2=COALESCE(NULLIF(?, \'\'), telefono2),
                      domicilio=COALESCE(NULLIF(?, \'\'), domicilio),
@@ -2442,21 +2628,21 @@ function migracion_csv_importar_alumnos(
                      email=COALESCE(NULLIF(?, \'\'), email)
                      WHERE id_alumno=?'
                 )->execute([
-                    $idGrupo,
-                    $idEsp ?: null,
+                    $idGrupoPrimario,
+                    $idEspPrimario ?: null,
                     $formaPago,
-                    migracion_csv_norm_telefono((string) ($r['telefono'] ?? '')),
-                    migracion_csv_norm_telefono((string) ($r['telefono2'] ?? '')),
-                    trim((string) ($r['domicilio'] ?? '')),
-                    trim((string) ($r['colonia'] ?? '')),
-                    trim((string) ($r['municipio'] ?? '')),
-                    trim((string) ($r['codigo_postal'] ?? '')),
-                    trim((string) ($r['email'] ?? '')),
+                    $tel1,
+                    $tel2,
+                    $dom,
+                    $col,
+                    $mun,
+                    $cp,
+                    $email,
                     $idAlumno,
                 ]);
                 $vinculados++;
             }
-            // Mapa NC acotado por plantel (el NC se repite entre planteles)
+
             if ($nc !== '') {
                 migracion_csv_map_set(
                     $pdo,
@@ -2466,8 +2652,15 @@ function migracion_csv_importar_alumnos(
                     $nc
                 );
             }
-            if ($idAlLeg !== '') {
-                migracion_csv_map_set($pdo, 'alumno', $idAlLeg, $idAlumno, $nc !== '' ? $nc : null);
+            // Mapear todos los id_alumno_legado de las filas al mismo HAY
+            $idsLegVistos = [];
+            foreach ($filas as $r) {
+                $idLegRow = migracion_csv_norm_id_legado((string) ($r['id_alumno_legado'] ?? ''));
+                if ($idLegRow === '' || isset($idsLegVistos[$idLegRow])) {
+                    continue;
+                }
+                $idsLegVistos[$idLegRow] = true;
+                migracion_csv_map_set($pdo, 'alumno', $idLegRow, $idAlumno, $nc !== '' ? $nc : null);
             }
             if ($idAsesor) {
                 try {
@@ -2478,103 +2671,53 @@ function migracion_csv_importar_alumnos(
                 }
             }
 
-            $idFase = (int) ($grupo['id_fase_actual'] ?? 0) ?: null;
-            $pdo->prepare(
-                'INSERT INTO alumno_grupos (id_alumno, id_grupo, activo, fecha_inicio, id_fase_entrada, creado_en)
-                 VALUES (?, ?, 1, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                    activo = 1,
-                    fecha_inicio = VALUES(fecha_inicio),
-                    id_fase_entrada = COALESCE(VALUES(id_fase_entrada), id_fase_entrada)'
-            )->execute([$idAlumno, $idGrupo, $fecha, $idFase, $fecha . ' 09:00:00']);
-
-            if ($idGrupoComp && $idGrupoComp > 0) {
-                $g2 = $pdo->prepare('SELECT id_fase_actual, id_especialidad FROM grupos WHERE id_grupo = ?');
-                $g2->execute([$idGrupoComp]);
-                $gc = $g2->fetch(PDO::FETCH_ASSOC) ?: [];
-                $pdo->prepare(
-                    'INSERT INTO alumno_grupos (id_alumno, id_grupo, activo, fecha_inicio, id_fase_entrada, creado_en)
-                     VALUES (?, ?, 1, ?, ?, ?)
-                     ON DUPLICATE KEY UPDATE activo = 1, fecha_inicio = VALUES(fecha_inicio)'
-                )->execute([
+            foreach ($inscripciones as $ins) {
+                migracion_csv_alumno_vincular_grupo(
+                    $pdo,
                     $idAlumno,
-                    $idGrupoComp,
-                    $fecha,
-                    (int) ($gc['id_fase_actual'] ?? 0) ?: null,
-                    $fecha . ' 09:00:00',
-                ]);
-                $pdo->prepare('UPDATE alumnos SET inscripcion_kids_modo = \'dual\' WHERE id_alumno = ?')
-                    ->execute([$idAlumno]);
-            }
-
-            // alumno_especialidades mínima sin congelar montos (usuario los define después)
-            if ($idEsp > 0 && function_exists('pago_ensure_schema')) {
-                pago_ensure_schema($pdo);
-                $chk = $pdo->prepare(
-                    'SELECT id_alumno_especialidad FROM alumno_especialidades
-                     WHERE id_alumno = ? AND id_especialidad = ? AND activo = 1 LIMIT 1'
+                    $ins['grupo'],
+                    $ins['fecha'],
+                    $formaPago
                 );
-                $chk->execute([$idAlumno, $idEsp]);
-                if (!$chk->fetchColumn()) {
-                    try {
-                        $pdo->prepare(
-                            'INSERT INTO alumno_especialidades
-                             (id_alumno, id_especialidad, forma_pago, fecha_inscripcion, activo)
-                             VALUES (?,?,?,?,1)'
-                        )->execute([$idAlumno, $idEsp, $formaPago, $fecha]);
-                    } catch (Throwable $e) {
-                        // esquema puede variar
-                    }
-                }
             }
-            if ($idGrupoComp > 0) {
-                $idEspComp = (int) ($gc['id_especialidad'] ?? 0);
-                if ($idEspComp > 0) {
-                    try {
-                        $chk = $pdo->prepare(
-                            'SELECT id_alumno_especialidad FROM alumno_especialidades
-                             WHERE id_alumno = ? AND id_especialidad = ? AND activo = 1 LIMIT 1'
-                        );
-                        $chk->execute([$idAlumno, $idEspComp]);
-                        if (!$chk->fetchColumn()) {
-                            $pdo->prepare(
-                                'INSERT INTO alumno_especialidades
-                                 (id_alumno, id_especialidad, forma_pago, fecha_inscripcion, activo)
-                                 VALUES (?,?,?,?,1)'
-                            )->execute([$idAlumno, $idEspComp, $formaPago, $fecha]);
-                        }
-                    } catch (Throwable $e) {
-                        // ignore
-                    }
+
+            if (count($inscripciones) > 1) {
+                try {
+                    $pdo->prepare('UPDATE alumnos SET inscripcion_kids_modo = \'dual\' WHERE id_alumno = ?')
+                        ->execute([$idAlumno]);
+                } catch (Throwable $e) {
+                    // columna puede no existir
                 }
             }
 
-            // Google / usuario HAY / Moodle: solo si se pidió explícitamente
             if ($provisionarCuentas && function_exists('usuario_crear_cuenta_alumno')) {
                 try {
                     $cuenta = usuario_crear_cuenta_alumno($pdo, $idAlumno, $idPlantel);
                     if (!empty($cuenta['ok']) || !empty($cuenta['vinculado'])) {
                         $cuentasOk++;
                         if (isset($cuenta['moodle_ok']) && empty($cuenta['moodle_ok']) && !empty($cuenta['moodle'])) {
-                            $errores[] = "Línea {$line} (NC {$nc}): HAY/Google OK; Moodle pendiente — "
+                            $errores[] = "Líneas {$lineLabel} (NC {$nc}): HAY/Google OK; Moodle pendiente — "
                                 . (string) $cuenta['moodle'];
                         }
                     } else {
                         $cuentasFail++;
-                        $errores[] = "Línea {$line} (NC {$nc}): cuenta — "
+                        $errores[] = "Líneas {$lineLabel} (NC {$nc}): cuenta — "
                             . (string) ($cuenta['message'] ?? 'no se pudo crear Google/HAY/Moodle');
                     }
                 } catch (Throwable $e) {
                     $cuentasFail++;
-                    $errores[] = "Línea {$line} (NC {$nc}): cuenta — " . $e->getMessage();
+                    $errores[] = "Líneas {$lineLabel} (NC {$nc}): cuenta — " . $e->getMessage();
                 }
             }
         } catch (Throwable $e) {
-            $errores[] = "Línea {$line}: " . $e->getMessage();
+            $errores[] = "Líneas {$lineLabel}: " . $e->getMessage();
         }
     }
 
     $msg = "{$creados} creado(s), {$vinculados} vinculado(s)";
+    if ($multiGrupo > 0) {
+        $msg .= ", {$multiGrupo} con multi-grupo/especialidad";
+    }
     if (!$provisionarCuentas) {
         $msg .= '; sin cuentas Google/Moodle (use «Re-provisionar mapeados» cuando confirme los datos)';
     } elseif ($cuentasOk + $cuentasFail > 0) {
@@ -2600,6 +2743,7 @@ function migracion_csv_importar_alumnos(
         'message' => $msg,
         'creados' => $creados,
         'vinculados' => $vinculados,
+        'multi_grupo' => $multiGrupo,
         'cuentas_ok' => $cuentasOk,
         'cuentas_fail' => $cuentasFail,
         'grupos_faltantes' => array_keys($gruposFaltantes),
@@ -4459,9 +4603,10 @@ function migracion_csv_preview_alumnos(
         'sin_nombre' => 0,
         'telefono_largo' => 0,
         'nc_duplicado' => 0,
+        'nc_multi_grupo' => 0,
     ];
-    /** @var array<string, int> $ncPrimeraFila */
-    $ncPrimeraFila = [];
+    /** @var array<string, array{fila:int,claves:array<string,true>}> $ncVistos */
+    $ncVistos = [];
     /** @var list<array<string,mixed>> $evaluadas */
     $evaluadas = [];
     $errores = [];
@@ -4472,6 +4617,7 @@ function migracion_csv_preview_alumnos(
         $claveG = trim((string) ($r['clave_grupo_legado'] ?? $r['clave_legado'] ?? ''));
         $plantelRaw = trim((string) ($r['plantel_slug'] ?? ''));
         $nc = trim((string) ($r['numero_control'] ?? ''));
+        $ncKey = migracion_csv_norm_numero_control($nc);
         $nombres = trim((string) ($r['nombres'] ?? ''));
         $telRaw = trim((string) ($r['telefono'] ?? ''));
         $idP = migracion_csv_resolver_plantel($pdo, $plantelRaw, $idPlantel);
@@ -4480,6 +4626,7 @@ function migracion_csv_preview_alumnos(
         $accion = 'crear/vincular';
         /** @var list<string> $alertas */
         $alertas = [];
+        $infoMulti = '';
 
         if ($nombres === '' && $nc === '') {
             continue;
@@ -4488,11 +4635,23 @@ function migracion_csv_preview_alumnos(
             $alertas[] = 'sin numero_control';
             $resumen['sin_nc']++;
             $accion = 'AVISO: sin NC';
-        } elseif (isset($ncPrimeraFila[$nc])) {
-            $alertas[] = 'NC duplicado (también fila ' . $ncPrimeraFila[$nc] . ')';
-            $resumen['nc_duplicado']++;
+        } elseif (isset($ncVistos[$ncKey])) {
+            $claveNorm = strtoupper($claveG);
+            if ($claveNorm !== '' && !isset($ncVistos[$ncKey]['claves'][$claveNorm])) {
+                $infoMulti = 'multi-grupo: misma ficha, también «' . $claveG . '» (fila '
+                    . $ncVistos[$ncKey]['fila'] . ')';
+                $resumen['nc_multi_grupo']++;
+                $accion = 'vincular 2.ª especialidad/grupo';
+                $ncVistos[$ncKey]['claves'][$claveNorm] = true;
+            } else {
+                $alertas[] = 'NC duplicado misma clave (también fila ' . $ncVistos[$ncKey]['fila'] . ')';
+                $resumen['nc_duplicado']++;
+            }
         } else {
-            $ncPrimeraFila[$nc] = $filaCsv;
+            $ncVistos[$ncKey] = [
+                'fila' => $filaCsv,
+                'claves' => $claveG !== '' ? [strtoupper($claveG) => true] : [],
+            ];
         }
         if ($nombres === '') {
             $alertas[] = 'sin nombres';
@@ -4527,9 +4686,14 @@ function migracion_csv_preview_alumnos(
             }
         }
 
+        $alertaTxt = $alertas !== [] ? implode('; ', $alertas) : '';
+        if ($infoMulti !== '') {
+            $alertaTxt = $alertaTxt !== '' ? ($alertaTxt . '; ' . $infoMulti) : $infoMulti;
+        }
         $evaluadas[] = [
             'fila' => $filaCsv,
-            'alerta' => $alertas !== [] ? implode('; ', $alertas) : '',
+            'alerta' => $alertaTxt,
+            // multi-grupo no es error: no cuenta como alerta bloqueante
             'tiene_alerta' => $alertas !== [],
             'id_alumno_legado' => migracion_csv_norm_id_legado((string) ($r['id_alumno_legado'] ?? '')),
             'numero_control' => $nc,

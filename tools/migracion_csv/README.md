@@ -101,9 +101,11 @@ contacto: `telefono`, `telefono2` (celular legado), `domicilio`, `colonia`,
 (`grupo_estado`) e Importe. Si una `clave_legado` “no está en el mapa”, esa clave no formó
 parte de los grupos importados: vuelva a exportar/importar `03_grupos` incluyendo esa clave.
 Kids: un alumno del grupo legado → IK y CK (dual).
+Si el mismo `numero_control` aparece en 2 filas con distinta `clave_legado` (doble especialidad),
+HAY crea **una** ficha e inscribe en ambos grupos.
 
 El `numero_control` del legado se **respeta tal cual** en HAY (no se regenera).
-Kids dual = **una** ficha HAY con vínculo a IK y CK (no dos alumnos). El contador de mapa
+Kids dual / multi-especialidad = **una** ficha HAY con varios vínculos. El contador de mapa
 puede listar ~3 claves por alumno (`nc:…`, NC plano, `id_alumno_legado`).
 
 Vista previa marca alertas (grupo faltante, teléfono >30 chars, sin NC, NC duplicado, etc.)
