@@ -1,7 +1,9 @@
 <?php
 
 /**
- * Captura de calificaciones por parcial (piloto inglés).
+ * Captura de calificaciones por parcial.
+ * Criterios Listening/Reading/… solo para especialidades de inglés;
+ * el resto captura un promedio final (o CSV multi-fase).
  */
 
 /** @return array<string, string> */
@@ -14,7 +16,61 @@ function calificaciones_criterios_etiquetas(): array
         'speaking' => 'Speaking',
         'grammar' => 'Grammar',
         'vocabulary' => 'Vocabulary',
+        'promedio' => 'Calificación',
     ];
+}
+
+/**
+ * ¿El grupo/especialidad usa rúbrica de habilidades de inglés?
+ * I / IK / ING* → sí. C / CK / COMP* / prep / otros → no.
+ */
+function calificaciones_grupo_es_ingles(array $grupo): bool
+{
+    $esp = strtoupper(trim((string) ($grupo['esp_clave'] ?? '')));
+    if ($esp !== '') {
+        if (preg_match('/^(C|CK|COMP|INF|PREP)/', $esp) === 1) {
+            return false;
+        }
+        if ($esp === 'I' || $esp === 'IK' || preg_match('/^ING/', $esp) === 1) {
+            return true;
+        }
+    }
+
+    $clave = strtoupper(trim((string) ($grupo['clave'] ?? '')));
+    if ($clave === '') {
+        return false;
+    }
+    // Kids / extensivo cómputo
+    if (preg_match('/^(CK|C|EC)[A-Z0-9]/', $clave) === 1) {
+        return false;
+    }
+    // Kids inglés / inglés regular / extensivo inglés
+    if (preg_match('/^(IK|IS|IM|ID|I|EI|Y|T)[A-Z0-9]/', $clave) === 1) {
+        return true;
+    }
+
+    return false;
+}
+
+/** Rúbrica de un solo promedio (cómputo, prep, kids cómputo, etc.). */
+function calificaciones_rubrica_simple(): array
+{
+    return [
+        ['codigo' => 'promedio', 'peso_pct' => 100.0, 'obligatorio' => true],
+    ];
+}
+
+/** @param list<array{codigo?: string}> $criterios */
+function calificaciones_rubrica_tiene_skills_ingles(array $criterios): bool
+{
+    foreach ($criterios as $c) {
+        $cod = (string) ($c['codigo'] ?? '');
+        if (in_array($cod, ACADEMICO_CRITERIOS_OBLIGATORIOS, true)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function calificaciones_puede_capturar_grupo(PDO $pdo, int $idGrupo): bool
@@ -75,8 +131,11 @@ function calificaciones_fase_sugerida(PDO $pdo, array $grupo): int
     return (int) $fases[$idx]['id_fase'];
 }
 
-function calificaciones_obtener_rubrica(PDO $pdo, int $idGrupo, int $idFase): array
+function calificaciones_obtener_rubrica(PDO $pdo, int $idGrupo, int $idFase, ?array $grupo = null): array
 {
+    $grupo = $grupo ?? calificaciones_cargar_grupo($pdo, $idGrupo) ?? [];
+    $esIngles = calificaciones_grupo_es_ingles($grupo);
+
     try {
         $st = $pdo->prepare(
             'SELECT criterios_json FROM grupo_rubrica_parcial WHERE id_grupo = ? AND id_fase = ?'
@@ -86,14 +145,51 @@ function calificaciones_obtener_rubrica(PDO $pdo, int $idGrupo, int $idFase): ar
         if ($json) {
             $decoded = json_decode((string) $json, true);
             if (is_array($decoded) && $decoded !== []) {
-                return $decoded;
+                // No reutilizar Listening/Reading… en grupos que no son inglés.
+                if (!$esIngles && calificaciones_rubrica_tiene_skills_ingles($decoded)) {
+                    return calificaciones_rubrica_simple();
+                }
+                if ($esIngles || !calificaciones_rubrica_tiene_skills_ingles($decoded)) {
+                    return $decoded;
+                }
             }
         }
     } catch (PDOException $e) {
         // tabla nueva
     }
 
-    return academico_rubrica_default();
+    return $esIngles ? academico_rubrica_default() : calificaciones_rubrica_simple();
+}
+
+/**
+ * Asegura rúbrica simple persistida en no-inglés para no bloquear el guardado
+ * ni dejar Listening/Reading guardados por error.
+ */
+function calificaciones_asegurar_rubrica_si_simple(PDO $pdo, int $idGrupo, int $idFase, array $grupo, int $idUsuario = 0): void
+{
+    if (calificaciones_grupo_es_ingles($grupo)) {
+        return;
+    }
+    if ($idFase <= 0) {
+        return;
+    }
+    $raw = null;
+    try {
+        $st = $pdo->prepare(
+            'SELECT criterios_json FROM grupo_rubrica_parcial WHERE id_grupo = ? AND id_fase = ?'
+        );
+        $st->execute([$idGrupo, $idFase]);
+        $raw = $st->fetchColumn();
+    } catch (PDOException $e) {
+        $raw = null;
+    }
+    if ($raw) {
+        $decoded = json_decode((string) $raw, true);
+        if (is_array($decoded) && $decoded !== [] && !calificaciones_rubrica_tiene_skills_ingles($decoded)) {
+            return;
+        }
+    }
+    calificaciones_guardar_rubrica($pdo, $idGrupo, $idFase, calificaciones_rubrica_simple(), $idUsuario);
 }
 
 function calificaciones_rubrica_guardada(PDO $pdo, int $idGrupo, int $idFase): bool
@@ -429,7 +525,124 @@ function calificaciones_guardar_promedio_simple(
 }
 
 /**
- * Importa CSV con columnas: numero_control, calificacion [, observaciones]
+ * Normaliza encabezado de columna de fase para emparejar con clave/nombre.
+ */
+function calificaciones_csv_norm_header(string $h): string
+{
+    $h = strtoupper(trim($h));
+    $h = str_replace(['_', '-'], ' ', $h);
+    $h = preg_replace('/\s+/', ' ', $h) ?? $h;
+
+    return $h;
+}
+
+/**
+ * Resuelve columnas del CSV a id_fase usando fases presentadas (o todas).
+ *
+ * @param list<string> $headers
+ * @param list<array<string,mixed>> $fases
+ * @return array{ok:bool,message?:string,map?:array<int,int>,modo?:string,id_fase_unica?:int}
+ */
+function calificaciones_csv_mapear_columnas_fase(array $headers, array $fases): array
+{
+    if ($headers === []) {
+        return ['ok' => false, 'message' => 'Sin encabezados'];
+    }
+
+    $normHeaders = array_map('calificaciones_csv_norm_header', $headers);
+    $controlIdx = null;
+    foreach ($normHeaders as $i => $h) {
+        if ($h === 'NUMERO CONTROL' || $h === 'NUMERO_CONTROL' || $h === 'CONTROL' || $h === 'N CONTROL') {
+            $controlIdx = $i;
+            break;
+        }
+    }
+    if ($controlIdx === null) {
+        $controlIdx = 0;
+    }
+
+    $byClave = [];
+    $byNombre = [];
+    foreach ($fases as $f) {
+        $id = (int) ($f['id_fase'] ?? 0);
+        if ($id <= 0) {
+            continue;
+        }
+        $ck = calificaciones_csv_norm_header((string) ($f['clave_fase'] ?? ''));
+        $nm = calificaciones_csv_norm_header((string) ($f['nombre_fase'] ?? ''));
+        if ($ck !== '') {
+            $byClave[$ck] = $id;
+        }
+        if ($nm !== '') {
+            $byNombre[$nm] = $id;
+        }
+        // "WINDOWS — Parcial 1" / "WINDOWS Parcial 1"
+        if ($ck !== '' && $nm !== '' && $ck !== $nm) {
+            $byNombre[calificaciones_csv_norm_header($ck . ' ' . $nm)] = $id;
+        }
+    }
+
+    $map = []; // colIndex => id_fase
+    $califIdx = null;
+    foreach ($normHeaders as $i => $h) {
+        if ($i === $controlIdx) {
+            continue;
+        }
+        if ($h === '' || $h === 'OBSERVACIONES' || $h === 'OBS') {
+            continue;
+        }
+        if ($h === 'CALIFICACION' || $h === 'PROMEDIO' || $h === 'NOTA' || $h === 'CALIF') {
+            $califIdx = $i;
+            continue;
+        }
+        if (isset($byClave[$h])) {
+            $map[$i] = $byClave[$h];
+            continue;
+        }
+        if (isset($byNombre[$h])) {
+            $map[$i] = $byNombre[$h];
+            continue;
+        }
+        // Prefijo: "WINDOWS PARCIAL 7" → WINDOWS
+        foreach ($byClave as $ck => $id) {
+            if ($ck !== '' && str_starts_with($h, $ck)) {
+                $map[$i] = $id;
+                break;
+            }
+        }
+        if (!isset($map[$i])) {
+            foreach ($byNombre as $nm => $id) {
+                if ($nm !== '' && (str_starts_with($h, $nm) || str_contains($h, $nm))) {
+                    $map[$i] = $id;
+                    break;
+                }
+            }
+        }
+    }
+
+    if ($map !== []) {
+        return ['ok' => true, 'modo' => 'multifase', 'map' => $map, 'control_idx' => $controlIdx];
+    }
+
+    // Formato clásico: numero_control,calificacion[,obs] → una sola fase (la seleccionada)
+    if ($califIdx !== null || count($headers) >= 2) {
+        return [
+            'ok' => true,
+            'modo' => 'unica',
+            'map' => [],
+            'control_idx' => $controlIdx,
+            'calif_idx' => $califIdx ?? 1,
+            'obs_idx' => ($califIdx !== null ? $califIdx + 1 : 2),
+        ];
+    }
+
+    return ['ok' => false, 'message' => 'No se reconocieron columnas de fase ni calificacion'];
+}
+
+/**
+ * Importa CSV:
+ * - Clásico: numero_control,calificacion[,observaciones] (requiere id_fase)
+ * - Multi-fase: numero_control,<fase1>,<fase2>,… (una columna por fase presentada)
  *
  * @return array{ok:bool,message:string,guardadas?:int,errores?:list<string>}
  */
@@ -438,15 +651,32 @@ function calificaciones_importar_csv_promedios(
     int $idGrupo,
     int $idFase,
     string $csvText,
-    int $idUsuario
+    int $idUsuario,
+    ?array $fasesObjetivo = null
 ): array {
     if (!calificaciones_puede_capturar_grupo($pdo, $idGrupo)) {
         return ['ok' => false, 'message' => 'Sin permiso'];
     }
-    if ($idFase <= 0) {
-        return ['ok' => false, 'message' => 'Seleccione la fase/parcial'];
+
+    $grupo = calificaciones_cargar_grupo($pdo, $idGrupo);
+    if (!$grupo) {
+        return ['ok' => false, 'message' => 'Grupo no encontrado'];
     }
-    $alumnos = calificaciones_listar_alumnos($pdo, $idGrupo, $idFase);
+
+    $ctx = calificaciones_contexto_fase_grupo($pdo, $grupo);
+    $fases = $fasesObjetivo;
+    if ($fases === null || $fases === []) {
+        $fases = $ctx['fases_presentadas'] !== []
+            ? $ctx['fases_presentadas']
+            : ($ctx['fases'] ?? []);
+    }
+
+    // Alumnos del grupo (fase de referencia solo para listar)
+    $idFaseLista = $idFase > 0 ? $idFase : (int) (($fases[0]['id_fase'] ?? 0));
+    if ($idFaseLista <= 0) {
+        return ['ok' => false, 'message' => 'No hay fases para este grupo'];
+    }
+    $alumnos = calificaciones_listar_alumnos($pdo, $idGrupo, $idFaseLista);
     if ($alumnos === []) {
         return ['ok' => false, 'message' => 'El grupo no tiene alumnos activos'];
     }
@@ -464,13 +694,32 @@ function calificaciones_importar_csv_promedios(
         return ['ok' => false, 'message' => 'El CSV está vacío'];
     }
 
+    $firstRaw = trim((string) $lines[0]);
+    $delim = str_contains($firstRaw, ';') && !str_contains($firstRaw, ',') ? ';' : ',';
+    $headers = str_getcsv($firstRaw, $delim);
+    $headers = array_map(static fn ($h) => trim((string) $h), $headers);
+    $hasHeader = false;
+    $h0 = calificaciones_csv_norm_header((string) ($headers[0] ?? ''));
+    if ($h0 === 'NUMERO CONTROL' || $h0 === 'CONTROL' || str_contains(strtolower($firstRaw), 'numero_control')) {
+        $hasHeader = true;
+    }
+
+    $start = $hasHeader ? 1 : 0;
+    $mapInfo = $hasHeader
+        ? calificaciones_csv_mapear_columnas_fase($headers, $fases)
+        : ['ok' => true, 'modo' => 'unica', 'control_idx' => 0, 'calif_idx' => 1, 'obs_idx' => 2, 'map' => []];
+
+    if (!$mapInfo['ok']) {
+        return ['ok' => false, 'message' => $mapInfo['message'] ?? 'CSV no reconocido'];
+    }
+
+    if (($mapInfo['modo'] ?? '') === 'unica' && $idFase <= 0) {
+        return ['ok' => false, 'message' => 'Seleccione la fase/parcial o use columnas por fase en el CSV'];
+    }
+
     $guardadas = 0;
     $errores = [];
-    $start = 0;
-    $first = strtolower(str_replace(';', ',', (string) $lines[0]));
-    if (str_contains($first, 'numero_control') || str_contains($first, 'control')) {
-        $start = 1;
-    }
+    $controlIdx = (int) ($mapInfo['control_idx'] ?? 0);
 
     $pdo->beginTransaction();
     try {
@@ -479,22 +728,53 @@ function calificaciones_importar_csv_promedios(
             if ($raw === '') {
                 continue;
             }
-            $delim = str_contains($raw, ';') && !str_contains($raw, ',') ? ';' : ',';
-            $cols = str_getcsv($raw, $delim);
-            $control = strtoupper(trim((string) ($cols[0] ?? '')));
-            $notaRaw = trim((string) ($cols[1] ?? ''));
-            $obs = trim((string) ($cols[2] ?? ''));
+            $rowDelim = str_contains($raw, ';') && !str_contains($raw, ',') ? ';' : ',';
+            $cols = str_getcsv($raw, $rowDelim);
+            $control = strtoupper(trim((string) ($cols[$controlIdx] ?? '')));
             if ($control === '') {
                 $errores[] = 'Línea ' . ($i + 1) . ': falta número de control';
-                continue;
-            }
-            if ($notaRaw === '' || !is_numeric(str_replace(',', '.', $notaRaw))) {
-                $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): calificación inválida';
                 continue;
             }
             $idAlumno = $porControl[$control] ?? 0;
             if ($idAlumno <= 0) {
                 $errores[] = 'Línea ' . ($i + 1) . ': control ' . $control . ' no está en este grupo';
+                continue;
+            }
+
+            if (($mapInfo['modo'] ?? '') === 'multifase') {
+                foreach (($mapInfo['map'] ?? []) as $colIdx => $idFaseCol) {
+                    $notaRaw = trim((string) ($cols[(int) $colIdx] ?? ''));
+                    if ($notaRaw === '') {
+                        continue;
+                    }
+                    if (!is_numeric(str_replace(',', '.', $notaRaw))) {
+                        $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): calificación inválida en columna ' . ((int) $colIdx + 1);
+                        continue;
+                    }
+                    $res = calificaciones_guardar_promedio_simple(
+                        $pdo,
+                        $idAlumno,
+                        (int) $idFaseCol,
+                        $idGrupo,
+                        (float) str_replace(',', '.', $notaRaw),
+                        $idUsuario,
+                        'Carga CSV multi-fase'
+                    );
+                    if ($res['ok']) {
+                        $guardadas++;
+                    } else {
+                        $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): ' . ($res['message'] ?? 'error');
+                    }
+                }
+                continue;
+            }
+
+            $califIdx = (int) ($mapInfo['calif_idx'] ?? 1);
+            $obsIdx = (int) ($mapInfo['obs_idx'] ?? 2);
+            $notaRaw = trim((string) ($cols[$califIdx] ?? ''));
+            $obs = trim((string) ($cols[$obsIdx] ?? ''));
+            if ($notaRaw === '' || !is_numeric(str_replace(',', '.', $notaRaw))) {
+                $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): calificación inválida';
                 continue;
             }
             $res = calificaciones_guardar_promedio_simple(
@@ -538,7 +818,70 @@ function calificaciones_importar_csv_promedios(
     ];
 }
 
-/** Texto CSV plantilla: encabezado + alumnos del grupo con calificación vacía. */
+/**
+ * Plantilla CSV multi-fase: numero_control + una columna por fase presentada.
+ * Si no hay presentadas, usa todas las fases de la especialidad.
+ */
+function calificaciones_plantilla_csv_multifase(PDO $pdo, int $idGrupo): string
+{
+    $grupo = calificaciones_cargar_grupo($pdo, $idGrupo);
+    if (!$grupo) {
+        return "numero_control\n";
+    }
+    $ctx = calificaciones_contexto_fase_grupo($pdo, $grupo);
+    $fases = $ctx['fases_presentadas'] !== []
+        ? $ctx['fases_presentadas']
+        : ($ctx['fases'] ?? []);
+
+    $headers = ['numero_control'];
+    foreach ($fases as $f) {
+        $label = trim((string) ($f['clave_fase'] ?? ''));
+        if ($label === '') {
+            $label = trim((string) ($f['nombre_fase'] ?? ('fase_' . (int) ($f['id_fase'] ?? 0))));
+        }
+        $label = str_replace([',', ';', '"'], ' ', $label);
+        $headers[] = $label;
+    }
+
+    $idFaseRef = (int) (($fases[0]['id_fase'] ?? 0));
+    $alumnos = $idFaseRef > 0
+        ? calificaciones_listar_alumnos($pdo, $idGrupo, $idFaseRef)
+        : [];
+
+    // Prefill: calificaciones ya guardadas por fase
+    $porAlumnoFase = [];
+    if ($alumnos !== [] && $fases !== []) {
+        $ids = array_map(static fn ($a) => (int) $a['id_alumno'], $alumnos);
+        $idsF = array_map(static fn ($f) => (int) $f['id_fase'], $fases);
+        $inA = implode(',', array_fill(0, count($ids), '?'));
+        $inF = implode(',', array_fill(0, count($idsF), '?'));
+        $st = $pdo->prepare(
+            "SELECT id_alumno, id_fase, promedio FROM alumno_calificacion_parcial
+             WHERE id_alumno IN ($inA) AND id_fase IN ($inF)"
+        );
+        $st->execute([...$ids, ...$idsF]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $porAlumnoFase[(int) $r['id_alumno']][(int) $r['id_fase']] = $r['promedio'];
+        }
+    }
+
+    $out = implode(',', $headers) . "\n";
+    foreach ($alumnos as $a) {
+        $nc = str_replace(['"', ',', ';'], '', (string) ($a['numero_control'] ?? ''));
+        $row = [$nc];
+        $idA = (int) $a['id_alumno'];
+        foreach ($fases as $f) {
+            $idF = (int) $f['id_fase'];
+            $v = $porAlumnoFase[$idA][$idF] ?? '';
+            $row[] = $v !== null && $v !== '' ? (string) $v : '';
+        }
+        $out .= implode(',', $row) . "\n";
+    }
+
+    return $out;
+}
+
+/** Texto CSV plantilla clásica (una fase). */
 function calificaciones_plantilla_csv(PDO $pdo, int $idGrupo, int $idFase): string
 {
     $alumnos = calificaciones_listar_alumnos($pdo, $idGrupo, $idFase);
