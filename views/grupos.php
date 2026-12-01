@@ -57,6 +57,8 @@ $sql = "
     g.es_extensivo,
     g.es_personalizado,
     g.id_fase_actual,
+    g.pe_cuatrimestre,
+    g.pe_bachillerato,
     g.fusiones_total,
     g.fusion_desfase,
     g.id_especialidad,
@@ -86,14 +88,19 @@ try {
     $stmt->execute($params);
     $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
-    // BD sin columnas codigo_area / es_*: listado básico.
-    $sqlBasic = "
+    // BD sin columnas PE: reintentar con columnas de área; luego listado básico.
+    $sqlSinPe = "
       SELECT
         g.id_grupo,
         g.clave,
         g.fecha_inicio,
         g.codigo_horario,
+        g.codigo_area,
+        g.es_extensivo,
+        g.es_personalizado,
         g.id_fase_actual,
+        NULL AS pe_cuatrimestre,
+        NULL AS pe_bachillerato,
         g.fusiones_total,
         g.fusion_desfase,
         g.id_especialidad,
@@ -118,9 +125,48 @@ try {
       ORDER BY g.fecha_inicio DESC, g.clave ASC
       LIMIT {$perPage} OFFSET {$offset}
     ";
-    $stmt = $pdo->prepare($sqlBasic);
-    $stmt->execute($params);
-    $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    try {
+        $stmt = $pdo->prepare($sqlSinPe);
+        $stmt->execute($params);
+        $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e2) {
+        $sqlBasic = "
+          SELECT
+            g.id_grupo,
+            g.clave,
+            g.fecha_inicio,
+            g.codigo_horario,
+            g.id_fase_actual,
+            NULL AS pe_cuatrimestre,
+            NULL AS pe_bachillerato,
+            g.fusiones_total,
+            g.fusion_desfase,
+            g.id_especialidad,
+            g.estado_apertura,
+            g.pospuestos,
+            (SELECT COUNT(*) FROM alumno_grupos ag
+             INNER JOIN alumnos a ON a.id_alumno = ag.id_alumno AND a.id_plantel = g.id_plantel
+             WHERE ag.id_grupo = g.id_grupo AND ag.activo = 1) AS total_alumnos,
+            (
+              SELECT COUNT(*) FROM grupo_plan_periodo gp
+              WHERE gp.id_grupo = g.id_grupo AND gp.pendiente_retomar = 1
+            ) AS plan_pendientes,
+            (
+              SELECT COUNT(DISTINCT asi.id_alumno)
+              FROM asistencias asi
+              WHERE asi.id_grupo = g.id_grupo
+                AND asi.presente = 1
+                AND asi.fecha >= (CURRENT_DATE - INTERVAL 30 DAY)
+            ) AS activos_30d
+          FROM grupos g
+          {$where}
+          ORDER BY g.fecha_inicio DESC, g.clave ASC
+          LIMIT {$perPage} OFFSET {$offset}
+        ";
+        $stmt = $pdo->prepare($sqlBasic);
+        $stmt->execute($params);
+        $grupos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 }
 
 $puedePlan = function_exists('grupo_plan_puede_editar') && grupo_plan_puede_editar();
@@ -301,6 +347,18 @@ $hasta = min($offset + $perPage, $totalGrupos);
                   aria-label="Asignar docentes por materia"
                   onclick="cargarSeccion('grupo_docentes', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
                   <i class="fas fa-chalkboard-teacher"></i>
+                </button>
+              <?php endif; ?>
+              <?php
+              $esPe = function_exists('pe_escolarizada_grupo_es_pe') && pe_escolarizada_grupo_es_pe($g);
+              if ($esPe && function_exists('pe_escolarizada_puede_gestionar') && pe_escolarizada_puede_gestionar()):
+              ?>
+                <button type="button" class="btn-icon-only btn-icon-only--edit"
+                  title="Cuatrimestre / bachillerato PE"
+                  data-tip="Avance de cuatrimestre, malla y división por bachillerato"
+                  aria-label="Cuatrimestre PE"
+                  onclick="cargarSeccion('grupo_pe_cuatrimestre', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
+                  <i class="fas fa-graduation-cap"></i>
                 </button>
               <?php endif; ?>
               <?php if ($puedeCal && calificaciones_puede_capturar_grupo($pdo, (int) $g['id_grupo'])): ?>

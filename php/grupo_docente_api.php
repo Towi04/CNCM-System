@@ -25,24 +25,41 @@ if ($action === 'listar') {
     try {
         try {
             $st = $pdo->prepare(
-                'SELECT g.id_grupo, g.clave, g.codigo_area, g.es_extensivo, g.es_personalizado, e.nombre AS esp_nombre
+                'SELECT g.id_grupo, g.clave, g.codigo_area, g.es_extensivo, g.es_personalizado,
+                        g.pe_cuatrimestre, g.pe_bachillerato, e.nombre AS esp_nombre
                  FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
                  WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
             );
             $st->execute([$idGrupo, $idPlantel]);
             $grupo = $st->fetch(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
-            $st = $pdo->prepare(
-                'SELECT g.id_grupo, g.clave, e.nombre AS esp_nombre
-                 FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
-                 WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
-            );
-            $st->execute([$idGrupo, $idPlantel]);
-            $grupo = $st->fetch(PDO::FETCH_ASSOC) ?: null;
-            if ($grupo) {
-                $grupo['codigo_area'] = '';
-                $grupo['es_extensivo'] = 0;
-                $grupo['es_personalizado'] = 0;
+            try {
+                $st = $pdo->prepare(
+                    'SELECT g.id_grupo, g.clave, g.codigo_area, g.es_extensivo, g.es_personalizado, e.nombre AS esp_nombre
+                     FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
+                     WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
+                );
+                $st->execute([$idGrupo, $idPlantel]);
+                $grupo = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                if ($grupo) {
+                    $grupo['pe_cuatrimestre'] = null;
+                    $grupo['pe_bachillerato'] = null;
+                }
+            } catch (Throwable $e2) {
+                $st = $pdo->prepare(
+                    'SELECT g.id_grupo, g.clave, e.nombre AS esp_nombre
+                     FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad
+                     WHERE g.id_grupo = ? AND g.id_plantel = ? LIMIT 1'
+                );
+                $st->execute([$idGrupo, $idPlantel]);
+                $grupo = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                if ($grupo) {
+                    $grupo['codigo_area'] = '';
+                    $grupo['es_extensivo'] = 0;
+                    $grupo['es_personalizado'] = 0;
+                    $grupo['pe_cuatrimestre'] = null;
+                    $grupo['pe_bachillerato'] = null;
+                }
             }
         }
         if (!$grupo) {
@@ -62,10 +79,13 @@ if ($action === 'listar') {
                 return ['id' => (int) $p['id_usuario'], 'label' => $lbl];
             }, grupo_docente_listar_profesores_plantel($pdo, $idPlantel)),
             'materias_sugeridas' => grupo_docente_materias_sugeridas([
+                'pdo' => $pdo,
                 'codigo_area' => $grupo['codigo_area'] ?? '',
                 'es_personalizado' => (int) ($grupo['es_personalizado'] ?? 0),
                 'es_extensivo' => (int) ($grupo['es_extensivo'] ?? 0),
                 'clave' => $grupo['clave'] ?? '',
+                'pe_cuatrimestre' => $grupo['pe_cuatrimestre'] ?? null,
+                'pe_bachillerato' => $grupo['pe_bachillerato'] ?? null,
             ]),
             'multi_materia' => grupo_docente_requiere_multi_materia([
                 'codigo_area' => $grupo['codigo_area'] ?? '',

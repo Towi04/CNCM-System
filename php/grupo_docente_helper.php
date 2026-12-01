@@ -120,6 +120,24 @@ function grupo_docente_mostrar_asignacion(array $grupo): bool
 function grupo_docente_materias_sugeridas(array $ctx): array
 {
     $codigoArea = strtoupper(trim((string) ($ctx['codigo_area'] ?? '')));
+    $pdoCtx = $ctx['pdo'] ?? null;
+    if ($codigoArea === 'PE' && $pdoCtx instanceof PDO && function_exists('pe_escolarizada_malla')) {
+        $cuat = (int) ($ctx['pe_cuatrimestre'] ?? 0);
+        if ($cuat >= 1 && $cuat <= 6) {
+            $bach = strtoupper(trim((string) ($ctx['pe_bachillerato'] ?? '')));
+            $bachArg = in_array($bach, ['Q', 'E', 'F', 'H'], true) ? $bach : null;
+            $out = [];
+            foreach (pe_escolarizada_malla($pdoCtx, $cuat, $bachArg) as $m) {
+                $out[] = [
+                    'clave' => (string) ($m['materia_clave'] ?? ''),
+                    'nombre' => (string) ($m['materia_nombre'] ?? ''),
+                ];
+            }
+            if ($out !== []) {
+                return $out;
+            }
+        }
+    }
     if (in_array($codigoArea, ['PA', 'PE'], true)) {
         $out = [];
         foreach (GRUPO_MATERIAS_PREP as $k => $n) {
