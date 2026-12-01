@@ -80,6 +80,11 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     $personalizado = !empty($ctx['es_personalizado']) || !empty($ctx['personalizado']);
     $extensivo = !empty($ctx['es_extensivo']) || !empty($ctx['extensivo']);
 
+    // Inglés / Computación / Kids (I, C, IK, CK, K): una sola materia → no UI multi-docente.
+    if (in_array($codigoArea, ['I', 'C', 'IK', 'CK', 'K', 'ING', 'COMP'], true)) {
+        return false;
+    }
+
     if (in_array($codigoArea, ['PA', 'PE'], true)) {
         return true;
     }
@@ -88,6 +93,10 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     }
 
     $clave = strtoupper(trim((string) ($ctx['clave'] ?? '')));
+    // Kids mono-materia: IK21 / CK21
+    if (preg_match('/^(IK|CK)\d+/', $clave)) {
+        return false;
+    }
     if (str_starts_with($clave, 'PA') || str_starts_with($clave, 'PE') || str_starts_with($clave, 'PER-')) {
         return true;
     }
@@ -96,6 +105,15 @@ function grupo_docente_requiere_multi_materia(array $ctx): bool
     }
 
     return false;
+}
+
+/**
+ * Mostrar botón/pantalla de asignación de docentes por materia.
+ * Solo preparatoria (PA/PE), personalizados y extensivos/verano multi-materia.
+ */
+function grupo_docente_mostrar_asignacion(array $grupo): bool
+{
+    return grupo_docente_requiere_multi_materia($grupo);
 }
 
 /** @return list<array{clave: string, nombre: string}> */
