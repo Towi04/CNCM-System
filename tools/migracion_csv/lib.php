@@ -754,7 +754,7 @@ function migcsv_export_grupos(PDO $pdo, array $idsGrupos): array
             'sucursal' => (string) ($g['sucursal_nombre'] ?? ''),
             'plantel_slug' => migcsv_slug_sucursal((string) ($g['sucursal_nombre'] ?? '')),
             'especialidad_legado' => $espNom,
-            'clave_especialidad' => $infantil === '1' ? 'ING-K' : '',
+            'clave_especialidad' => $infantil === '1' ? 'IK' : '',
             'infantil' => $infantil,
             'fecha_inicio_legado' => !empty($g['fecha_inicio']) ? substr((string) $g['fecha_inicio'], 0, 10) : '',
             'fecha_inicio_estimada' => $fechaEst ?? '',

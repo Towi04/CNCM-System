@@ -162,9 +162,10 @@ $qs = $idSuc > 0 ? ('&id_sucursal=' . $idSuc) : '';
   <div class="card">
     <h2>Claves de especialidad HAY</h2>
     <p style="margin:0; font-size:0.9rem; color:var(--muted);">
-      En el CSV de grupos use: <code>ING</code>, <code>ING-EXT</code>, <code>ING-K</code>, <code>ING-K-EXT</code>,
-      <code>COMP</code>/<code>COMP24</code>/<code>COMP25</code>, <code>COMP-EXT</code>, <code>COMP-K</code>,
-      <code>PREP-AB</code>, <code>PREP-ESC</code>. Kids: <code>ING-K</code> o <code>infantil=1</code> → el importador crea pareja IK+CK.
+      En el CSV de grupos use claves canónicas: <code>I</code>, <code>C</code>, <code>IK</code>, <code>CK</code>,
+      <code>PA</code>, <code>PE</code>, <code>EI</code>, <code>EC</code>.
+      Alias legados (<code>ING</code>/<code>COMP</code>/<code>ING-K</code>/<code>COMP-K</code>…) se normalizan a esas.
+      Kids: <code>IK</code>/<code>CK</code> o <code>infantil=1</code> → el importador crea pareja IK+CK.
     </p>
     <p style="margin:8px 0 0; font-size:0.9rem; color:var(--muted);">
       Días: <code>0</code>=domingo … <code>6</code>=sábado. Ej. sábado <code>6</code>, mar/jue <code>2,4</code>.

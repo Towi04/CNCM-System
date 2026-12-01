@@ -296,11 +296,12 @@ function catalog_seed_especialidades(PDO $pdo): void
  */
 function catalog_dedupe_especialidades_alias(PDO $pdo): void
 {
-    if (function_exists('hay_meta_get') && hay_meta_get($pdo, 'esp_alias_dedupe_v2') === '1') {
+    if (function_exists('hay_meta_get') && hay_meta_get($pdo, 'esp_alias_dedupe_v3') === '1') {
         return;
     }
 
     // COMP24 (2024) y COMP25 (2025) son años distintos: no van en el mismo grupo de clave.
+    // Preferir siempre claves cortas canónicas (I/C/IK/CK/PA/PE) al inicio de cada grupo.
     $grupos = [
         ['I', 'ING', 'INGLES', 'INGLÉS'],
         ['C', 'COMP', 'COMPUTACION', 'INFORMATICA'],
@@ -308,8 +309,8 @@ function catalog_dedupe_especialidades_alias(PDO $pdo): void
         ['COMP24', 'COMP-24', 'COMP_24', 'INFO24', 'INFORMATICA24'],
         ['PA', 'PREP-AB', 'PREPA-ABIERTA', 'PREPA_ABIERTA'],
         ['PE', 'PREP-ESC', 'PREPA-ESC', 'PREPA_ESCOLARIZADA'],
-        ['ING-K', 'IK', 'INGLES-K', 'INGLES_K'],
-        ['COMP-K', 'CK', 'COMPUTACION-K'],
+        ['IK', 'ING-K', 'INGLES-K', 'INGLES_K'],
+        ['CK', 'COMP-K', 'COMPUTACION-K', 'COMPUTACION_K'],
     ];
 
     foreach ($grupos as $aliases) {
@@ -318,8 +319,8 @@ function catalog_dedupe_especialidades_alias(PDO $pdo): void
     catalog_dedupe_especialidades_por_nombre($pdo);
 
     if (function_exists('hay_meta_set')) {
+        hay_meta_set($pdo, 'esp_alias_dedupe_v3', '1');
         hay_meta_set($pdo, 'esp_alias_dedupe_v2', '1');
-        // Evita que v1 bloquee si alguien compara solo esa clave en el futuro.
         hay_meta_set($pdo, 'esp_alias_dedupe_v1', '1');
     }
 }
@@ -329,7 +330,8 @@ function catalog_especialidad_es_seed_demo(array $row): bool
     $desc = (string) ($row['descripcion'] ?? '');
 
     return stripos($desc, 'seed demo') !== false
-        || stripos($desc, 'Creada por seed') !== false;
+        || stripos($desc, 'Creada por seed') !== false
+        || stripos($desc, 'Migración CSV') !== false;
 }
 
 function catalog_especialidad_nombre_norm(string $nombre): string
