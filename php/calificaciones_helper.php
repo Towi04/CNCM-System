@@ -266,3 +266,288 @@ function calificaciones_guardar_alumno(
         'aprobado' => (bool) $calc['aprobado'],
     ];
 }
+
+/**
+ * Contexto para confirmar la fase actual del grupo tras migración
+ * (fase guardada vs estimado por calendario) y fases ya presentadas.
+ *
+ * @return array<string, mixed>
+ */
+function calificaciones_contexto_fase_grupo(PDO $pdo, array $grupo): array
+{
+    $idEsp = (int) ($grupo['id_especialidad'] ?? 0);
+    $fases = $idEsp > 0 ? fase_listar($pdo, $idEsp) : [];
+    $pos = academico_posicion_grupo($pdo, $grupo);
+    $idxCal = min(max(0, count($fases) - 1), max(0, (int) $pos['indice_parcial']));
+    $faseCal = $fases[$idxCal] ?? null;
+    $idFaseActual = (int) ($grupo['id_fase_actual'] ?? 0);
+    $faseActual = null;
+    $ordenActual = null;
+    foreach ($fases as $f) {
+        if ((int) $f['id_fase'] === $idFaseActual) {
+            $faseActual = $f;
+            $ordenActual = isset($f['orden']) ? (int) $f['orden'] : null;
+            break;
+        }
+    }
+    $presentadas = [];
+    foreach ($fases as $i => $f) {
+        $orden = isset($f['orden']) ? (int) $f['orden'] : ($i + 1);
+        $esActual = (int) $f['id_fase'] === $idFaseActual;
+        $yaPasada = $ordenActual !== null ? $orden <= $ordenActual : $i <= $idxCal;
+        if ($yaPasada || $esActual) {
+            $presentadas[] = [
+                'id_fase' => (int) $f['id_fase'],
+                'clave_fase' => (string) ($f['clave_fase'] ?? ''),
+                'nombre_fase' => (string) ($f['nombre_fase'] ?? ''),
+                'orden' => $orden,
+                'es_actual' => $esActual,
+            ];
+        }
+    }
+
+    return [
+        'id_fase_actual' => $idFaseActual,
+        'fase_actual' => $faseActual ? [
+            'id_fase' => (int) $faseActual['id_fase'],
+            'clave_fase' => (string) ($faseActual['clave_fase'] ?? ''),
+            'nombre_fase' => (string) ($faseActual['nombre_fase'] ?? ''),
+            'orden' => $ordenActual,
+        ] : null,
+        'fase_calendario' => $faseCal ? [
+            'id_fase' => (int) $faseCal['id_fase'],
+            'clave_fase' => (string) ($faseCal['clave_fase'] ?? ''),
+            'nombre_fase' => (string) ($faseCal['nombre_fase'] ?? ''),
+            'orden' => isset($faseCal['orden']) ? (int) $faseCal['orden'] : ($idxCal + 1),
+        ] : null,
+        'coincide_calendario' => $faseCal
+            ? ((int) $faseCal['id_fase'] === $idFaseActual)
+            : ($idFaseActual <= 0),
+        'posicion' => $pos,
+        'fases_presentadas' => $presentadas,
+        'fases' => array_map(static fn ($f) => [
+            'id_fase' => (int) $f['id_fase'],
+            'clave_fase' => (string) ($f['clave_fase'] ?? ''),
+            'nombre_fase' => (string) ($f['nombre_fase'] ?? ''),
+            'orden' => isset($f['orden']) ? (int) $f['orden'] : 0,
+        ], $fases),
+    ];
+}
+
+function calificaciones_actualizar_fase_actual(PDO $pdo, int $idGrupo, int $idFase, int $idUsuario): array
+{
+    if (!calificaciones_puede_capturar_grupo($pdo, $idGrupo)) {
+        return ['ok' => false, 'message' => 'Sin permiso'];
+    }
+    $grupo = calificaciones_cargar_grupo($pdo, $idGrupo);
+    if (!$grupo) {
+        return ['ok' => false, 'message' => 'Grupo no encontrado'];
+    }
+    $idEsp = (int) ($grupo['id_especialidad'] ?? 0);
+    $okFase = false;
+    foreach (fase_listar($pdo, $idEsp) as $f) {
+        if ((int) $f['id_fase'] === $idFase) {
+            $okFase = true;
+            break;
+        }
+    }
+    if (!$okFase) {
+        return ['ok' => false, 'message' => 'La fase no pertenece a la especialidad del grupo'];
+    }
+    $pdo->prepare('UPDATE grupos SET id_fase_actual = ? WHERE id_grupo = ? AND id_plantel = ?')
+        ->execute([$idFase, $idGrupo, plantel_scope_id($pdo)]);
+
+    return [
+        'ok' => true,
+        'message' => 'Fase actual del grupo actualizada',
+        'id_fase_actual' => $idFase,
+        'por' => $idUsuario,
+    ];
+}
+
+/**
+ * Guarda solo el promedio final de una fase (carga histórica / migración),
+ * sin exigir rúbrica por criterios.
+ */
+function calificaciones_guardar_promedio_simple(
+    PDO $pdo,
+    int $idAlumno,
+    int $idFase,
+    int $idGrupo,
+    float $promedio,
+    int $idUsuario,
+    ?string $observaciones = null
+): array {
+    if ($promedio < 0 || $promedio > 10) {
+        return ['ok' => false, 'message' => 'La calificación debe estar entre 0 y 10'];
+    }
+    $promedio = round($promedio, 2);
+    $aprobado = $promedio >= ACADEMICO_NOTA_MINIMA ? 1 : 0;
+    $obs = trim((string) $observaciones);
+    if ($obs === '') {
+        $obs = 'Carga CSV promedio final';
+    }
+    $notas = json_encode(['csv_promedio' => $promedio], JSON_UNESCAPED_UNICODE);
+
+    $pdo->prepare(
+        'INSERT INTO alumno_calificacion_parcial
+         (id_alumno, id_fase, id_grupo, notas_json, promedio, aprobado, capturado_por, editado_por, observaciones)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+            id_grupo = VALUES(id_grupo),
+            notas_json = VALUES(notas_json),
+            promedio = VALUES(promedio),
+            aprobado = VALUES(aprobado),
+            editado_por = VALUES(editado_por),
+            observaciones = VALUES(observaciones),
+            actualizado_en = NOW()'
+    )->execute([
+        $idAlumno,
+        $idFase,
+        $idGrupo,
+        $notas,
+        $promedio,
+        $aprobado,
+        $idUsuario > 0 ? $idUsuario : null,
+        $idUsuario > 0 ? $idUsuario : null,
+        $obs,
+    ]);
+
+    $pdo->prepare(
+        'INSERT INTO alumno_calificaciones_fase (id_alumno, id_fase, calificacion, observaciones)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE calificacion = VALUES(calificacion), observaciones = VALUES(observaciones)'
+    )->execute([$idAlumno, $idFase, $promedio, $obs]);
+
+    if ($aprobado === 1) {
+        $pdo->prepare(
+            'UPDATE alumno_grupos SET en_riesgo_academico = 0 WHERE id_alumno = ? AND id_grupo = ?'
+        )->execute([$idAlumno, $idGrupo]);
+    }
+
+    return ['ok' => true, 'message' => 'Calificación guardada', 'promedio' => $promedio, 'aprobado' => (bool) $aprobado];
+}
+
+/**
+ * Importa CSV con columnas: numero_control, calificacion [, observaciones]
+ *
+ * @return array{ok:bool,message:string,guardadas?:int,errores?:list<string>}
+ */
+function calificaciones_importar_csv_promedios(
+    PDO $pdo,
+    int $idGrupo,
+    int $idFase,
+    string $csvText,
+    int $idUsuario
+): array {
+    if (!calificaciones_puede_capturar_grupo($pdo, $idGrupo)) {
+        return ['ok' => false, 'message' => 'Sin permiso'];
+    }
+    if ($idFase <= 0) {
+        return ['ok' => false, 'message' => 'Seleccione la fase/parcial'];
+    }
+    $alumnos = calificaciones_listar_alumnos($pdo, $idGrupo, $idFase);
+    if ($alumnos === []) {
+        return ['ok' => false, 'message' => 'El grupo no tiene alumnos activos'];
+    }
+    $porControl = [];
+    foreach ($alumnos as $a) {
+        $nc = strtoupper(trim((string) ($a['numero_control'] ?? '')));
+        if ($nc !== '') {
+            $porControl[$nc] = (int) $a['id_alumno'];
+        }
+    }
+
+    $csvText = preg_replace('/^\xEF\xBB\xBF/', '', $csvText) ?? $csvText;
+    $lines = preg_split('/\r\n|\r|\n/', trim($csvText)) ?: [];
+    if ($lines === [] || trim($lines[0]) === '') {
+        return ['ok' => false, 'message' => 'El CSV está vacío'];
+    }
+
+    $guardadas = 0;
+    $errores = [];
+    $start = 0;
+    $first = strtolower(str_replace(';', ',', (string) $lines[0]));
+    if (str_contains($first, 'numero_control') || str_contains($first, 'control')) {
+        $start = 1;
+    }
+
+    $pdo->beginTransaction();
+    try {
+        for ($i = $start; $i < count($lines); $i++) {
+            $raw = trim((string) $lines[$i]);
+            if ($raw === '') {
+                continue;
+            }
+            $delim = str_contains($raw, ';') && !str_contains($raw, ',') ? ';' : ',';
+            $cols = str_getcsv($raw, $delim);
+            $control = strtoupper(trim((string) ($cols[0] ?? '')));
+            $notaRaw = trim((string) ($cols[1] ?? ''));
+            $obs = trim((string) ($cols[2] ?? ''));
+            if ($control === '') {
+                $errores[] = 'Línea ' . ($i + 1) . ': falta número de control';
+                continue;
+            }
+            if ($notaRaw === '' || !is_numeric(str_replace(',', '.', $notaRaw))) {
+                $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): calificación inválida';
+                continue;
+            }
+            $idAlumno = $porControl[$control] ?? 0;
+            if ($idAlumno <= 0) {
+                $errores[] = 'Línea ' . ($i + 1) . ': control ' . $control . ' no está en este grupo';
+                continue;
+            }
+            $res = calificaciones_guardar_promedio_simple(
+                $pdo,
+                $idAlumno,
+                $idFase,
+                $idGrupo,
+                (float) str_replace(',', '.', $notaRaw),
+                $idUsuario,
+                $obs !== '' ? $obs : null
+            );
+            if ($res['ok']) {
+                $guardadas++;
+            } else {
+                $errores[] = 'Línea ' . ($i + 1) . ' (' . $control . '): ' . ($res['message'] ?? 'error');
+            }
+        }
+        if ($guardadas === 0) {
+            throw new RuntimeException('No se guardó ninguna calificación');
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        return [
+            'ok' => false,
+            'message' => $e->getMessage(),
+            'guardadas' => 0,
+            'errores' => $errores,
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'message' => 'Calificaciones CSV guardadas: ' . $guardadas
+            . ($errores !== [] ? ' (' . count($errores) . ' con error)' : ''),
+        'guardadas' => $guardadas,
+        'errores' => $errores,
+    ];
+}
+
+/** Texto CSV plantilla: encabezado + alumnos del grupo con calificación vacía. */
+function calificaciones_plantilla_csv(PDO $pdo, int $idGrupo, int $idFase): string
+{
+    $alumnos = calificaciones_listar_alumnos($pdo, $idGrupo, $idFase);
+    $out = "numero_control,calificacion,observaciones\n";
+    foreach ($alumnos as $a) {
+        $nc = str_replace(['"', ','], '', (string) ($a['numero_control'] ?? ''));
+        $prom = $a['promedio'] !== null && $a['promedio'] !== '' ? (string) $a['promedio'] : '';
+        $out .= $nc . ',' . $prom . ",\n";
+    }
+
+    return $out;
+}

@@ -27,6 +27,7 @@ if ($action === 'cargar') {
     $rubricaGuardada = $idFase > 0 && calificaciones_rubrica_guardada($pdo, $idGrupo, $idFase);
     $alumnos = $idFase > 0 ? calificaciones_listar_alumnos($pdo, $idGrupo, $idFase) : [];
     $pos = academico_posicion_grupo($pdo, $grupo);
+    $faseCtx = calificaciones_contexto_fase_grupo($pdo, $grupo);
 
     hay_json_response([
         'status' => 'ok',
@@ -39,6 +40,7 @@ if ($action === 'cargar') {
             'id_fase' => (int) $f['id_fase'],
             'clave_fase' => $f['clave_fase'] ?? '',
             'nombre_fase' => $f['nombre_fase'] ?? '',
+            'orden' => isset($f['orden']) ? (int) $f['orden'] : 0,
         ], $fases),
         'id_fase' => $idFase,
         'rubrica' => $rubrica,
@@ -46,6 +48,7 @@ if ($action === 'cargar') {
         'criterios_labels' => calificaciones_criterios_etiquetas(),
         'alumnos' => $alumnos,
         'posicion' => $pos,
+        'fase_contexto' => $faseCtx,
         'nota_minima' => ACADEMICO_NOTA_MINIMA,
     ]);
     exit;
@@ -119,6 +122,49 @@ if ($action === 'guardar_lote') {
         'status' => 'ok',
         'message' => "Guardadas {$ok} calificaciones" . ($errores ? '. Algunos errores.' : ''),
         'guardadas' => $ok,
+    ]);
+    exit;
+}
+
+if ($action === 'set_fase_actual') {
+    $idFase = (int) ($_POST['id_fase'] ?? 0);
+    $res = calificaciones_actualizar_fase_actual($pdo, $idGrupo, $idFase, $idUsuario);
+    hay_json_response([
+        'status' => $res['ok'] ? 'ok' : 'error',
+        'message' => $res['message'],
+        'id_fase_actual' => (int) ($res['id_fase_actual'] ?? 0),
+    ]);
+    exit;
+}
+
+if ($action === 'csv_plantilla') {
+    $idFase = (int) ($_GET['id_fase'] ?? $_POST['id_fase'] ?? 0);
+    if ($idFase <= 0) {
+        hay_json_response(['status' => 'error', 'message' => 'Indique la fase']);
+        exit;
+    }
+    $grupo = calificaciones_cargar_grupo($pdo, $idGrupo);
+    $clave = preg_replace('/[^a-zA-Z0-9_\-]/', '_', (string) ($grupo['clave'] ?? $idGrupo)) ?: 'grupo';
+    $csv = calificaciones_plantilla_csv($pdo, $idGrupo, $idFase);
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="calificaciones_' . $clave . '_fase' . $idFase . '.csv"');
+    echo "\xEF\xBB\xBF";
+    echo $csv;
+    exit;
+}
+
+if ($action === 'csv_import') {
+    $idFase = (int) ($_POST['id_fase'] ?? 0);
+    $texto = (string) ($_POST['csv_text'] ?? '');
+    if ($texto === '' && !empty($_FILES['csv_file']['tmp_name']) && is_uploaded_file($_FILES['csv_file']['tmp_name'])) {
+        $texto = (string) file_get_contents($_FILES['csv_file']['tmp_name']);
+    }
+    $res = calificaciones_importar_csv_promedios($pdo, $idGrupo, $idFase, $texto, $idUsuario);
+    hay_json_response([
+        'status' => $res['ok'] ? 'ok' : 'error',
+        'message' => $res['message'],
+        'guardadas' => (int) ($res['guardadas'] ?? 0),
+        'errores' => $res['errores'] ?? [],
     ]);
     exit;
 }

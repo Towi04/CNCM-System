@@ -39,15 +39,20 @@ $dias = ['0' => 'Dom', '1' => 'Lun', '2' => 'Mar', '3' => 'Mié', '4' => 'Jue', 
               <th>Clave</th>
               <th>Especialidad</th>
               <th>Aula</th>
-              <th>Parcial</th>
+              <th>Fase actual</th>
+              <th>Calendario</th>
               <th>Horario</th>
-              <th>Sesión</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             <?php foreach ($grupos as $g):
               $pos = $g['posicion'] ?? [];
+              $faseCtx = function_exists('calificaciones_contexto_fase_grupo')
+                ? calificaciones_contexto_fase_grupo($pdo, $g)
+                : [];
+              $faseCal = $faseCtx['fase_calendario'] ?? null;
+              $coincide = !empty($faseCtx['coincide_calendario']);
               $h = strtoupper($g['codigo_horario'] ?? 'S');
               $dia = grupo_dia_clase_semana($h);
               $horarioTxt = ($g['horario_texto'] ?? '') !== ''
@@ -70,15 +75,27 @@ $dias = ['0' => 'Dom', '1' => 'Lun', '2' => 'Mar', '3' => 'Mié', '4' => 'Jue', 
                     <span style="color:#888;">Por asignar</span>
                   <?php endif; ?>
                 </td>
-                <td><?php echo htmlspecialchars($g['clave_fase'] ?? $g['nombre_fase'] ?? '—'); ?></td>
+                <td>
+                  <?php echo htmlspecialchars($g['clave_fase'] ?? $g['nombre_fase'] ?? '—'); ?>
+                  <?php if (!$coincide): ?>
+                    <br><span style="color:#b45309;font-size:0.8rem;">Revisar fase</span>
+                  <?php endif; ?>
+                </td>
+                <td>
+                  <?php if ($faseCal): ?>
+                    <?php echo htmlspecialchars(($faseCal['clave_fase'] ?? '') . ' · S' . (int) ($pos['semanas_lectivas'] ?? 0)); ?>
+                    <br><span style="color:#888;font-size:0.8rem;">sem <?php echo (int) ($pos['semana_parcial'] ?? 1); ?>/4</span>
+                  <?php else: ?>
+                    S<?php echo (int) ($pos['semanas_lectivas'] ?? 0); ?> · sem <?php echo (int) ($pos['semana_parcial'] ?? 1); ?>/4
+                  <?php endif; ?>
+                </td>
                 <td><?php echo htmlspecialchars($horarioTxt); ?></td>
-                <td>S<?php echo (int)($pos['semanas_lectivas'] ?? 0); ?> · sem <?php echo (int)($pos['semana_parcial'] ?? 1); ?>/4</td>
                 <td class="fase-acciones">
                   <button type="button" class="btn-icon-only btn-icon-only--edit" title="Ponderación del parcial"
                     onclick="cargarSeccion('grupo_ponderacion', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
                     <i class="fas fa-balance-scale"></i>
                   </button>
-                  <button type="button" class="btn-icon-only btn-icon-only--edit" title="Calificaciones"
+                  <button type="button" class="btn-icon-only btn-icon-only--edit" title="Calificaciones / CSV"
                     onclick="cargarSeccion('grupo_calificaciones', 'id_grupo=<?php echo (int)$g['id_grupo']; ?>')">
                     <i class="fas fa-clipboard-list"></i>
                   </button>
