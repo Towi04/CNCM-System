@@ -147,6 +147,7 @@ require_once __DIR__ . '/php/grupo_docente_helper.php';
 require_once __DIR__ . '/php/grupo_plan_helper.php';
 require_once __DIR__ . '/php/academico_helper.php';
 require_once __DIR__ . '/php/calificaciones_helper.php';
+require_once __DIR__ . '/php/pe_escolarizada_helper.php';
 require_once __DIR__ . '/php/ubicacion_helper.php';
 require_once __DIR__ . '/php/inscripcion_flow_helper.php';
 require_once __DIR__ . '/php/calendario_helper.php';
@@ -359,6 +360,9 @@ function hay_bootstrap_schema(PDO $pdo): void
             }
             if (function_exists('grupo_docente_ensure_schema')) {
                 grupo_docente_ensure_schema($pdo);
+            }
+            if (function_exists('pe_escolarizada_ensure_schema')) {
+                pe_escolarizada_ensure_schema($pdo);
             }
             if (function_exists('grupo_fusion_ensure_schema')) {
                 grupo_fusion_ensure_schema($pdo);
