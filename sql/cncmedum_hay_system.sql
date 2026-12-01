@@ -4407,7 +4407,7 @@ ALTER TABLE `graduacion_alerta`
 --
 ALTER TABLE `grupos`
   ADD PRIMARY KEY (`id_grupo`),
-  ADD UNIQUE KEY `uq_grupos_clave` (`clave`),
+  ADD UNIQUE KEY `uq_grupos_plantel_clave` (`id_plantel`,`clave`),
   ADD KEY `idx_grupos_tutor` (`id_tutor`);
 
 --

@@ -3,10 +3,11 @@ SET NAMES utf8mb4;
 -- Grupos
 CREATE TABLE IF NOT EXISTS grupos (
   id_grupo INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  id_plantel INT UNSIGNED NULL,
   clave VARCHAR(50) NOT NULL,
   fecha_inicio DATE NOT NULL,
   PRIMARY KEY (id_grupo),
-  UNIQUE KEY uq_grupos_clave (clave)
+  UNIQUE KEY uq_grupos_plantel_clave (id_plantel, clave)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Alumnos

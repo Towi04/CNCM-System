@@ -36,6 +36,7 @@ function grupo_clave_ensure_schema(PDO $pdo): void
     plantel_ensure_column($pdo, 'grupos', 'fusion_desfase', "ENUM('ninguno','adelanto','atraso') NOT NULL DEFAULT 'ninguno'", 'fusiones_total');
     plantel_ensure_column($pdo, 'grupos', 'id_grupo_pareja_infantil', 'INT UNSIGNED NULL', 'fusion_desfase');
 
+    grupo_clave_ensure_unique_por_plantel($pdo);
     grupo_clave_ensure_secuencia_tabla($pdo);
 
     $pdo->exec(
@@ -53,6 +54,49 @@ function grupo_clave_ensure_schema(PDO $pdo): void
             KEY idx_gf_resultante (id_grupo_resultante)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
     );
+}
+
+/**
+ * Unicidad de clave de grupo por plantel (id_plantel + clave).
+ * Sustituye el índice global uq_grupos_clave que impedía migrar la misma
+ * clave (p. ej. IS1) en Salamanca si ya existía en Guerrero.
+ */
+function grupo_clave_ensure_unique_por_plantel(PDO $pdo): void
+{
+    static $listo = false;
+    if ($listo) {
+        return;
+    }
+    if (!plantel_table_exists($pdo, 'grupos')) {
+        return;
+    }
+
+    try {
+        $stOld = $pdo->query(
+            "SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = DATABASE() AND table_name = 'grupos'
+               AND index_name = 'uq_grupos_clave' LIMIT 1"
+        );
+        if ($stOld && $stOld->fetchColumn()) {
+            $pdo->exec('ALTER TABLE grupos DROP INDEX uq_grupos_clave');
+        }
+
+        $stNew = $pdo->query(
+            "SELECT 1 FROM information_schema.statistics
+             WHERE table_schema = DATABASE() AND table_name = 'grupos'
+               AND index_name = 'uq_grupos_plantel_clave' LIMIT 1"
+        );
+        if (!$stNew || !$stNew->fetchColumn()) {
+            $pdo->exec(
+                'ALTER TABLE grupos ADD UNIQUE KEY uq_grupos_plantel_clave (id_plantel, clave)'
+            );
+        }
+    } catch (PDOException $e) {
+        // Ya migrado, o filas huérfanas sin id_plantel: el backfill de plantel lo corrige.
+        error_log('grupo_clave_ensure_unique_por_plantel: ' . $e->getMessage());
+    }
+
+    $listo = true;
 }
 
 /** Tabla de consecutivos por plantel + prefijo (IS, CM, CD, etc.). */
@@ -602,14 +646,30 @@ function grupo_clave_generar(
 }
 
 /**
- * Etiqueta visible: clave + insignias de fusión (mejor que asteriscos en la clave).
+ * Clave legado (migración) si existe y es distinta a la clave CNCM actual.
+ */
+function grupo_clave_legado_texto(array $grupo): string
+{
+    $clave = trim((string) ($grupo['clave'] ?? ''));
+    $legado = trim((string) ($grupo['clave_anterior'] ?? $grupo['clave_legado'] ?? ''));
+    if ($legado === '' || strcasecmp($legado, $clave) === 0) {
+        return '';
+    }
+
+    return $legado;
+}
+
+/**
+ * Etiqueta visible: clave (+ legado) + insignias de fusión.
  */
 function grupo_clave_etiqueta(array $grupo): string
 {
-    $clave = trim($grupo['clave'] ?? '');
+    $clave = trim((string) ($grupo['clave'] ?? ''));
+    $legado = grupo_clave_legado_texto($grupo);
+    $base = $legado !== '' ? ($clave . ' (' . $legado . ')') : $clave;
     $fusiones = (int) ($grupo['fusiones_total'] ?? 0);
     if ($fusiones <= 0) {
-        return $clave;
+        return $base;
     }
 
     $desfase = $grupo['fusion_desfase'] ?? 'ninguno';
@@ -620,16 +680,24 @@ function grupo_clave_etiqueta(array $grupo): string
         $suf .= ' ↓';
     }
 
-    return $clave . $suf;
+    return $base . $suf;
 }
 
-/** HTML con clave y badges para tablas. */
+/** HTML con clave, clave legado entre paréntesis y badges para tablas. */
 function grupo_clave_html(array $grupo): string
 {
-    $clave = htmlspecialchars(trim($grupo['clave'] ?? ''), ENT_QUOTES, 'UTF-8');
+    $claveRaw = trim((string) ($grupo['clave'] ?? ''));
+    $clave = htmlspecialchars($claveRaw, ENT_QUOTES, 'UTF-8');
+    $legado = grupo_clave_legado_texto($grupo);
+    $html = '<strong>' . $clave . '</strong>';
+    if ($legado !== '') {
+        $html .= ' <span class="grupo-clave-legado" title="Clave anterior / legado">('
+            . htmlspecialchars($legado, ENT_QUOTES, 'UTF-8')
+            . ')</span>';
+    }
     $fusiones = (int) ($grupo['fusiones_total'] ?? 0);
     if ($fusiones <= 0) {
-        return '<strong>' . $clave . '</strong>';
+        return $html;
     }
     $desfase = $grupo['fusion_desfase'] ?? 'ninguno';
     $badges = '<span class="grupo-badge grupo-badge--fusion" title="Fusiones registradas">×' . $fusiones . '</span>';
@@ -639,7 +707,7 @@ function grupo_clave_html(array $grupo): string
         $badges .= '<span class="grupo-badge grupo-badge--atraso" title="Grupo integrado atrasando">↓</span>';
     }
 
-    return '<strong>' . $clave . '</strong> ' . $badges;
+    return $html . ' ' . $badges;
 }
 
 /**

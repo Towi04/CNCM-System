@@ -51,6 +51,7 @@ $sql = "
   SELECT
     g.id_grupo,
     g.clave,
+    g.clave_anterior,
     g.fecha_inicio,
     g.codigo_horario,
     g.codigo_area,
@@ -93,6 +94,7 @@ try {
       SELECT
         g.id_grupo,
         g.clave,
+        g.clave_anterior,
         g.fecha_inicio,
         g.codigo_horario,
         g.codigo_area,
@@ -134,6 +136,7 @@ try {
           SELECT
             g.id_grupo,
             g.clave,
+            NULL AS clave_anterior,
             g.fecha_inicio,
             g.codigo_horario,
             g.id_fase_actual,
