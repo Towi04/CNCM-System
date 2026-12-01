@@ -8,6 +8,15 @@ deps; the app talks to MySQL/MariaDB via PDO. Dependency install runs automatica
 the startup update script (`composer install || composer update`). The notes below are
 the non-obvious things a startup script does NOT handle.
 
+### Git / PRs (flujo develop → main)
+
+- Abrir pull requests contra **`develop`**, no contra `main`.
+- `main` se actualiza con *Promote develop → main* (supervisor desde HAY) u otro
+  merge controlado; no mezclar features directo en `main`.
+- Si un agente Cloud tiene “preferred base branch” en `main`, cámbielo a `develop`
+  en la configuración del proyecto/environment, o indíquele explícitamente
+  “base_branch develop” al pedir el PR.
+
 ### Services (must be started manually each session — not in the update script)
 
 1. **MariaDB** (systemd is not running in this VM, start the daemon directly):

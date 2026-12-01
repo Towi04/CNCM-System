@@ -4,7 +4,13 @@ if (!expediente_documental_puede_configurar()) {
     echo '<div class="alert">Solo supervisión puede configurar requisitos documentales.</div>';
     return;
 }
-$rows = expediente_documental_listar_requisitos_admin($pdo);
+$page = max(1, (int) ($_GET['page'] ?? 1));
+$perPage = max(5, min(100, (int) ($_GET['per_page'] ?? 25)));
+$list = expediente_documental_listar_requisitos_admin($pdo, $page, $perPage);
+$rows = $list['rows'];
+$total = (int) $list['total'];
+$page = (int) $list['page'];
+$pages = (int) $list['pages'];
 $cats = expediente_documental_categorias();
 $tipos = expediente_documental_tipos_verificacion();
 $apiUrl = hay_asset_url('php/expediente_documental_api.php');
@@ -21,6 +27,13 @@ $apiUrl = hay_asset_url('php/expediente_documental_api.php');
 
   <div id="exp-req-msg" class="catalog-alert" style="display:none;"></div>
 
+  <p style="color:#666;margin:8px 0 12px;">
+    <?php echo (int) $total; ?> requisito(s)
+    <?php if ($pages > 1): ?>
+      · página <?php echo (int) $page; ?> de <?php echo (int) $pages; ?>
+    <?php endif; ?>
+  </p>
+
   <table class="catalog-table">
     <thead>
       <tr>
@@ -28,6 +41,9 @@ $apiUrl = hay_asset_url('php/expediente_documental_api.php');
       </tr>
     </thead>
     <tbody>
+      <?php if (!$rows): ?>
+      <tr><td colspan="8" style="color:#666;">No hay requisitos registrados.</td></tr>
+      <?php endif; ?>
       <?php foreach ($rows as $r): ?>
       <tr data-id="<?php echo (int) $r['id_requisito']; ?>">
         <td><?php echo htmlspecialchars($r['clave']); ?></td>
@@ -42,6 +58,18 @@ $apiUrl = hay_asset_url('php/expediente_documental_api.php');
       <?php endforeach; ?>
     </tbody>
   </table>
+
+  <?php if ($pages > 1): ?>
+  <div class="exp-req-pager" style="display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap;">
+    <button type="button" class="secondary" id="exp-req-prev"
+      <?php echo $page <= 1 ? 'disabled' : ''; ?>
+      data-page="<?php echo (int) max(1, $page - 1); ?>">Anterior</button>
+    <span style="color:#666;">Pág. <?php echo (int) $page; ?> / <?php echo (int) $pages; ?></span>
+    <button type="button" class="secondary" id="exp-req-next"
+      <?php echo $page >= $pages ? 'disabled' : ''; ?>
+      data-page="<?php echo (int) min($pages, $page + 1); ?>">Siguiente</button>
+  </div>
+  <?php endif; ?>
 
   <dialog id="exp-req-dialog" style="max-width:560px;width:95%;padding:16px;border-radius:10px;">
     <form id="exp-req-form" data-no-global-ajax="1">
@@ -80,7 +108,11 @@ $apiUrl = hay_asset_url('php/expediente_documental_api.php');
 <script src="<?php echo htmlspecialchars(hay_asset_url('js/expediente_documentos.js')); ?>"></script>
 <script>
 window.hayExpedienteReqInit = function () {
-  hayExpediente.initRequisitos({ api: <?php echo json_encode($apiUrl); ?> });
+  hayExpediente.initRequisitos({
+    api: <?php echo json_encode($apiUrl); ?>,
+    page: <?php echo (int) $page; ?>,
+    perPage: <?php echo (int) $perPage; ?>
+  });
 };
 hayExpedienteReqInit();
 </script>

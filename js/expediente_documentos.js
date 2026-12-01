@@ -35,7 +35,7 @@ const hayExpediente = (function () {
         : '—';
       let acc = '';
       if (opts.upload) {
-        const idArea = item.id_hay_area || 0;
+        const idArea = idHayArea || 0;
         acc += `<form class="exp-upload-form" data-req="${r.id_requisito}" data-area="${idArea}" style="display:inline;">
           <input type="file" name="archivo" accept=".pdf,.jpg,.jpeg,.png,.webp" required style="max-width:160px;">
           <button type="submit" class="secondary">Subir</button>
@@ -77,26 +77,32 @@ const hayExpediente = (function () {
       if (!sel || !lista) return;
       const [tipo, id] = sel.value.split(':');
       const url = `${cfg.api}?action=list_mine&tipo_entidad=${encodeURIComponent(tipo)}&id_entidad=${encodeURIComponent(id)}`;
-      const data = await fetch(url, { credentials: 'same-origin' }).then((r) => r.json());
-      if (data.status !== 'ok' || !data.expedientes || !data.expedientes[0]) {
-        msg(msgEl, data.message || 'No se pudo cargar', false);
-        return;
-      }
-      renderItems(lista, data.expedientes[0].items, cfg.stream, { upload: true });
-      lista.querySelectorAll('.exp-upload-form').forEach((form) => {
-        form.addEventListener('submit', async (ev) => {
-          ev.preventDefault();
-          const fd = new FormData(form);
-          fd.append('action', 'upload');
-          fd.append('id_requisito', form.dataset.req);
-          fd.append('id_hay_area', form.dataset.area || '0');
-          fd.append('tipo_entidad', tipo);
-          fd.append('id_entidad', id);
-          const d = await postForm(cfg.api, fd);
-          msg(msgEl, d.message, d.status === 'ok');
-          if (d.status === 'ok') load();
+      try {
+        const data = await fetch(url, { credentials: 'same-origin' }).then((r) => r.json());
+        if (data.status !== 'ok' || !data.expedientes || !data.expedientes[0]) {
+          msg(msgEl, data.message || 'No se pudo cargar', false);
+          lista.innerHTML = '';
+          return;
+        }
+        renderItems(lista, data.expedientes[0].items || [], cfg.stream, { upload: true });
+        lista.querySelectorAll('.exp-upload-form').forEach((form) => {
+          form.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(form);
+            fd.append('action', 'upload');
+            fd.append('id_requisito', form.dataset.req);
+            fd.append('id_hay_area', form.dataset.area || '0');
+            fd.append('tipo_entidad', tipo);
+            fd.append('id_entidad', id);
+            const d = await postForm(cfg.api, fd);
+            msg(msgEl, d.message, d.status === 'ok');
+            if (d.status === 'ok') load();
+          });
         });
-      });
+      } catch (err) {
+        msg(msgEl, 'No se pudo mostrar el expediente. Recargue la página.', false);
+        lista.innerHTML = '';
+      }
     }
 
     sel?.addEventListener('change', load);
@@ -107,6 +113,14 @@ const hayExpediente = (function () {
     const dlg = document.getElementById('exp-req-dialog');
     const form = document.getElementById('exp-req-form');
     const msgEl = document.getElementById('exp-req-msg');
+    const page = cfg.page || 1;
+    const perPage = cfg.perPage || 25;
+
+    function goPage(p) {
+      if (typeof cargarSeccion === 'function') {
+        cargarSeccion('expediente_requisitos', 'page=' + p + '&per_page=' + perPage);
+      }
+    }
 
     document.getElementById('exp-req-nuevo')?.addEventListener('click', () => {
       form.reset();
@@ -118,6 +132,15 @@ const hayExpediente = (function () {
     });
 
     document.getElementById('exp-req-cancel')?.addEventListener('click', () => dlg.close());
+
+    document.getElementById('exp-req-prev')?.addEventListener('click', (ev) => {
+      const p = parseInt(ev.currentTarget.dataset.page || '1', 10);
+      goPage(p);
+    });
+    document.getElementById('exp-req-next')?.addEventListener('click', (ev) => {
+      const p = parseInt(ev.currentTarget.dataset.page || '1', 10);
+      goPage(p);
+    });
 
     document.querySelectorAll('.exp-req-edit').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -151,7 +174,7 @@ const hayExpediente = (function () {
       const d = await postForm(cfg.api, fd);
       msg(msgEl, d.message, d.status === 'ok');
       if (d.status === 'ok' && typeof cargarSeccion === 'function') {
-        cargarSeccion('expediente_requisitos');
+        cargarSeccion('expediente_requisitos', 'page=' + page + '&per_page=' + perPage);
       }
     });
   }

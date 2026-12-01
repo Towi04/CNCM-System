@@ -23,18 +23,48 @@ if (!$grupo) {
   </div>
 
   <p class="gc-hint">
-    Escala <strong>1–10</strong> · Mínimo aprobatorio <strong><?php echo ACADEMICO_NOTA_MINIMA; ?></strong>.
-    Ajuste ponderaciones por parcial (deben sumar 100%). Coordinación puede editar igual que el profesor.
+    Escala <strong>0–10</strong> · Mínimo aprobatorio <strong><?php echo ACADEMICO_NOTA_MINIMA; ?></strong>.
+    Tras la migración puede confirmar la fase del grupo y cargar promedios finales por CSV
+    (número de control + calificación). La captura por criterios sigue disponible abajo.
   </p>
+
+  <div id="gc-fase-confirm" class="gc-fase-confirm" style="display:none;margin:12px 0;padding:12px;border:1px solid #ddd;border-radius:8px;background:#fafafa;">
+    <strong>Confirmación de fase del grupo</strong>
+    <p id="gc-fase-confirm-txt" style="margin:8px 0;color:#444;"></p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;">
+      <div class="field">
+        <label>Fase actual del grupo</label>
+        <select id="gc-fase-actual-sel"></select>
+      </div>
+      <button type="button" class="secondary" id="btn-gc-set-fase">Guardar fase actual</button>
+    </div>
+    <p id="gc-fases-presentadas" style="margin:10px 0 0;color:#666;font-size:0.9rem;"></p>
+  </div>
 
   <div class="catalog-toolbar">
     <div class="field">
-      <label>Parcial (fase)</label>
+      <label>Parcial (fase) a capturar</label>
       <select id="gc-fase"></select>
     </div>
     <button type="button" class="secondary" id="btn-gc-cargar">Cargar parcial</button>
     <button type="button" class="primary" id="btn-gc-guardar-todo">Guardar todas</button>
   </div>
+
+  <details class="gc-csv-box" id="gc-csv-box" open style="margin:12px 0;padding:12px;border:1px solid #cfe2ff;border-radius:8px;background:#f8fbff;">
+    <summary><strong>Carga rápida CSV (promedio final)</strong> — ideal post-migración</summary>
+    <p style="color:#555;margin:8px 0;">
+      Columnas: <code>numero_control,calificacion</code> (opcional: <code>observaciones</code>).
+      Use una fila por alumno. Puede subir todas las fases ya presentadas eligiendo cada parcial arriba.
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+      <a class="secondary" id="gc-csv-plantilla" href="#">Descargar plantilla CSV</a>
+      <input type="file" id="gc-csv-file" accept=".csv,text/csv" style="max-width:260px;">
+      <button type="button" class="primary" id="btn-gc-csv-import">Importar CSV</button>
+    </div>
+    <label for="gc-csv-text" style="display:block;margin-top:6px;">O pegue el CSV aquí</label>
+    <textarea id="gc-csv-text" rows="5" style="width:100%;font-family:monospace;" placeholder="numero_control,calificacion&#10;12345,8.5&#10;12346,7"></textarea>
+    <ul id="gc-csv-errores" style="color:#a00;margin:8px 0 0;padding-left:18px;"></ul>
+  </details>
 
   <div id="gc-posicion" class="gc-posicion" style="display:none;"></div>
   <div id="gc-msg" class="catalog-alert" style="display:none;"></div>
@@ -196,6 +226,46 @@ if (!$grupo) {
     return d.status === 'ok';
   }
 
+  function renderFaseConfirm(d) {
+    const box = document.getElementById('gc-fase-confirm');
+    const txt = document.getElementById('gc-fase-confirm-txt');
+    const selAct = document.getElementById('gc-fase-actual-sel');
+    const listEl = document.getElementById('gc-fases-presentadas');
+    const ctx = d.fase_contexto || {};
+    box.style.display = 'block';
+    const fa = ctx.fase_actual;
+    const fc = ctx.fase_calendario;
+    const faLabel = fa ? ((fa.clave_fase || '') + ' — ' + (fa.nombre_fase || '')) : 'sin asignar';
+    const fcLabel = fc ? ((fc.clave_fase || '') + ' — ' + (fc.nombre_fase || '')) : 'n/d';
+    if (ctx.coincide_calendario) {
+      txt.innerHTML = 'Fase guardada: <strong>' + escapeHtml(faLabel) +
+        '</strong>. Coincide con el estimado por calendario (' + escapeHtml(fcLabel) + ').';
+    } else {
+      txt.innerHTML = 'Fase guardada: <strong>' + escapeHtml(faLabel) +
+        '</strong>. Estimado por calendario: <strong>' + escapeHtml(fcLabel) +
+        '</strong>. Revise y corrija si la migración no quedó bien.';
+    }
+    selAct.innerHTML = '';
+    (ctx.fases || d.fases || []).forEach((f) => {
+      const o = document.createElement('option');
+      o.value = f.id_fase;
+      o.textContent = (f.clave_fase || '') + ' — ' + (f.nombre_fase || '');
+      if (f.id_fase === (ctx.id_fase_actual || d.grupo?.id_fase_actual)) o.selected = true;
+      selAct.appendChild(o);
+    });
+    const presentes = (ctx.fases_presentadas || []).map((f) =>
+      (f.clave_fase || f.nombre_fase) + (f.es_actual ? ' (actual)' : '')
+    );
+    listEl.textContent = presentes.length
+      ? ('Fases ya presentadas / a cargar: ' + presentes.join(' · '))
+      : 'Aún no hay fases presentadas listadas.';
+  }
+
+  function syncPlantillaHref() {
+    const a = document.getElementById('gc-csv-plantilla');
+    a.href = api + '&action=csv_plantilla&id_fase=' + idFase;
+  }
+
   async function cargar() {
     idFase = parseInt(document.getElementById('gc-fase').value, 10);
     const r = await fetch(api + '&action=cargar&id_fase=' + idFase);
@@ -205,8 +275,10 @@ if (!$grupo) {
     labels = d.criterios_labels || {};
     rubrica = d.rubrica || [];
     idFase = d.id_fase;
+    renderFaseConfirm(d);
     renderRubrica();
     renderTabla(d.alumnos || []);
+    syncPlantillaHref();
 
     const pos = d.posicion || {};
     const posEl = document.getElementById('gc-posicion');
@@ -232,8 +304,10 @@ if (!$grupo) {
     labels = d.criterios_labels || {};
     rubrica = d.rubrica || [];
     idFase = d.id_fase;
+    renderFaseConfirm(d);
     renderRubrica();
     renderTabla(d.alumnos || []);
+    syncPlantillaHref();
     const pos = d.posicion || {};
     document.getElementById('gc-posicion').style.display = 'block';
     document.getElementById('gc-posicion').textContent =
@@ -241,6 +315,41 @@ if (!$grupo) {
   }
 
   document.getElementById('btn-gc-cargar').onclick = cargar;
+
+  document.getElementById('btn-gc-set-fase').onclick = async () => {
+    const idNueva = parseInt(document.getElementById('gc-fase-actual-sel').value, 10);
+    const fd = new FormData();
+    fd.append('action', 'set_fase_actual');
+    fd.append('id_fase', String(idNueva));
+    const r = await fetch(api, { method: 'POST', body: fd });
+    const d = await r.json();
+    show(d.message, d.status === 'ok');
+    if (d.status === 'ok') init();
+  };
+
+  document.getElementById('btn-gc-csv-import').onclick = async () => {
+    idFase = parseInt(document.getElementById('gc-fase').value, 10) || idFase;
+    const fd = new FormData();
+    fd.append('action', 'csv_import');
+    fd.append('id_fase', String(idFase));
+    const file = document.getElementById('gc-csv-file').files[0];
+    if (file) {
+      fd.append('csv_file', file);
+    } else {
+      fd.append('csv_text', document.getElementById('gc-csv-text').value || '');
+    }
+    const r = await fetch(api, { method: 'POST', body: fd });
+    const d = await r.json();
+    const ul = document.getElementById('gc-csv-errores');
+    ul.innerHTML = '';
+    (d.errores || []).slice(0, 20).forEach((e) => {
+      const li = document.createElement('li');
+      li.textContent = e;
+      ul.appendChild(li);
+    });
+    show(d.message || 'Importación', d.status === 'ok');
+    if (d.status === 'ok') cargar();
+  };
 
   document.getElementById('btn-gc-rubrica').onclick = async () => {
     rubrica = leerRubrica();
@@ -271,6 +380,11 @@ if (!$grupo) {
     show(d.message, d.status === 'ok');
     if (d.status === 'ok') cargar();
   };
+
+  document.getElementById('gc-fase').addEventListener('change', () => {
+    idFase = parseInt(document.getElementById('gc-fase').value, 10) || 0;
+    syncPlantillaHref();
+  });
 
   init();
 })();
