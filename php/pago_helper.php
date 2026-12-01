@@ -1081,7 +1081,8 @@ function pago_estado_cuenta(
             $espMeta,
             $inscripcionGlobalOk,
             $yaCobroInscripcionEnCalculo,
-            (int) $ins['inscripcion_cubierta']
+            (int) $ins['inscripcion_cubierta'],
+            $ins
         );
         if ($evalInsc['cobrar']) {
             if ($evalInsc['marca_global']) {
@@ -2379,18 +2380,40 @@ function pago_inscripcion_global_vigente(array $alumno, array $pagosColeg): bool
 }
 
 /**
+ * @param array<string,mixed>|null $inscripcionFila fila de alumno_especialidades (opcional: pe_periodo / cuatrimestre)
  * @return array{cobrar:bool, marca_global:bool, periodo?:string, detalle?:string}
  */
 function pago_evaluar_cobro_inscripcion(
     array $espMeta,
     bool $inscripcionGlobalOk,
     bool $yaCobroInscripcionEnCalculo,
-    int $inscripcionCubierta
+    int $inscripcionCubierta,
+    ?array $inscripcionFila = null
 ): array {
     if ($inscripcionCubierta) {
         return ['cobrar' => false, 'marca_global' => false];
     }
     if (!empty($espMeta['inscripcion_por_cuatrimestre'])) {
+        $periodoPe = trim((string) ($inscripcionFila['pe_periodo_inscripcion'] ?? ''));
+        $cuatNum = trim((string) ($inscripcionFila['cuatrimestre_actual'] ?? ''));
+        if ($periodoPe !== '') {
+            return [
+                'cobrar' => true,
+                'marca_global' => false,
+                'periodo' => $periodoPe,
+                'detalle' => 'Inscripción PE cuatrimestre ' . ($cuatNum !== '' ? $cuatNum : $periodoPe),
+            ];
+        }
+        if ($cuatNum !== '' && ctype_digit($cuatNum) && function_exists('pe_escolarizada_periodo_inscripcion')) {
+            $periodoPe = pe_escolarizada_periodo_inscripcion((int) $cuatNum);
+
+            return [
+                'cobrar' => true,
+                'marca_global' => false,
+                'periodo' => $periodoPe,
+                'detalle' => 'Inscripción PE cuatrimestre ' . $cuatNum,
+            ];
+        }
         $cuat = pago_cuatrimestre_actual();
         return [
             'cobrar' => true,
