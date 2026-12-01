@@ -12,6 +12,7 @@ $streamUrl = hay_asset_url('php/expediente_documento_stream.php');
 ?>
 <link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/admin_catalogo.css')); ?>">
 <link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/hay_buttons.css')); ?>">
+<link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/expediente_documentos.css')); ?>">
 
 <div class="catalog-wrap" id="exp-cons-wrap">
   <div class="catalog-header">

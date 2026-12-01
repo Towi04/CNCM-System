@@ -13,11 +13,12 @@ $streamUrl = hay_asset_url('php/expediente_documento_stream.php');
 ?>
 <link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/admin_catalogo.css')); ?>">
 <link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/hay_buttons.css')); ?>">
+<link rel="stylesheet" href="<?php echo htmlspecialchars(hay_asset_url('css/expediente_documentos.css')); ?>">
 
 <div class="catalog-wrap" id="exp-mi-wrap">
   <div class="catalog-header">
-    <h2><i class="fas fa-folder-open"></i> Mi expediente documental</h2>
-    <p style="color:#666;">Suba y actualice los documentos que le solicite la institución. Formatos: PDF, JPG, PNG (máx. 8 MB).</p>
+    <h2><i class="fas fa-folder-open"></i> Mi expediente</h2>
+    <p style="color:#666;">PDF, JPG o PNG · máx. 8 MB</p>
   </div>
 
   <div id="exp-mi-msg" class="catalog-alert" style="display:none;"></div>
