@@ -136,6 +136,16 @@ function rbac_seccion_caps(): array
 
         'asistencia_checada' => 'asistencia_checada',
 
+        'asistencia' => 'menu_asistencia',
+
+        'asistencia_faltantes' => 'menu_asistencia',
+
+        'asistencia_registros' => 'menu_asistencia',
+
+        'asistencia_puntualidad' => 'asistencia_puntualidad',
+
+        'asistencia_movil' => 'asistencia_movil',
+
     ];
 
 }

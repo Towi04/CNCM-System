@@ -564,8 +564,6 @@ function menu_cncm_secciones_compactas(): array
 
                     ['callback' => 'profesor_portal_es_profesor', 'seccion' => 'profesor_portal', 'icon' => 'fa-chalkboard-teacher', 'text' => 'Mi portal docente', 'title' => 'Mi portal docente', 'breadcrumb' => 'PORTAL DOCENTE'],
 
-                    ['cap' => 'menu_asistencia', 'flyout' => 'flyout-asistencia', 'icon' => 'fa-clipboard-check', 'text' => 'Asistencias', 'title' => 'Asistencias', 'breadcrumb' => 'ASISTENCIAS'],
-
                     ['cap' => 'menu_grupos', 'flyout' => 'flyout-grupos-profesor', 'icon' => 'fa-users', 'text' => 'Grupos', 'title' => 'Grupos', 'breadcrumb' => 'GRUPOS'],
 
                     ['cap' => 'menu_asesorias', 'seccion' => 'asesorias', 'icon' => 'fa-calendar-alt', 'text' => 'Disponibilidad asesorías', 'title' => 'Disponibilidad asesorías', 'breadcrumb' => 'DISPONIBILIDAD ASESORÍAS'],
