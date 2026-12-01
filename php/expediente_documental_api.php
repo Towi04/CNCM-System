@@ -115,6 +115,10 @@ if ($action === 'inscribir_moodle') {
 }
 
 if ($action === 'save_requisito') {
+    if (!expediente_documental_puede_configurar()) {
+        hay_json_response(['status' => 'error', 'message' => 'Sin permiso'], 403);
+        exit;
+    }
     $res = expediente_documental_guardar_requisito(
         $pdo,
         $_POST,
@@ -134,7 +138,10 @@ if ($action === 'list_requisitos') {
         hay_json_response(['status' => 'error', 'message' => 'Sin permiso'], 403);
         exit;
     }
-    hay_json_response(['status' => 'ok', 'rows' => expediente_documental_listar_requisitos_admin($pdo)]);
+    $page = (int) ($_GET['page'] ?? 1);
+    $perPage = (int) ($_GET['per_page'] ?? 25);
+    $list = expediente_documental_listar_requisitos_admin($pdo, $page, $perPage);
+    hay_json_response(array_merge(['status' => 'ok'], $list));
     exit;
 }
 

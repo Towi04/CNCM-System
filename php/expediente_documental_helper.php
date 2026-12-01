@@ -124,6 +124,7 @@ function expediente_documental_ensure_schema(PDO $pdo): void
     );
 
     expediente_documental_seed_requisitos($pdo);
+    expediente_documental_dedupe_requisitos($pdo);
     expediente_documental_migrate_area_column($pdo);
 }
 
@@ -233,13 +234,23 @@ function expediente_documental_seed_requisitos(PDO $pdo): void
         ],
     ];
 
-    $st = $pdo->prepare(
-        'INSERT IGNORE INTO expediente_requisito
+    // INSERT IGNORE no basta: UNIQUE(id_plantel, clave) no colisiona cuando id_plantel IS NULL.
+    $stExists = $pdo->prepare(
+        'SELECT id_requisito FROM expediente_requisito
+         WHERE clave = ? AND id_plantel IS NULL
+         LIMIT 1'
+    );
+    $stIns = $pdo->prepare(
+        'INSERT INTO expediente_requisito
          (id_plantel, clave, nombre, descripcion, categoria, obligatorio, tipo_verificacion, orden, activo)
          VALUES (NULL, ?, ?, ?, ?, 1, ?, ?, 1)'
     );
     foreach ($semilla as $s) {
-        $st->execute([
+        $stExists->execute([$s['clave']]);
+        if ($stExists->fetchColumn()) {
+            continue;
+        }
+        $stIns->execute([
             $s['clave'],
             $s['nombre'],
             $s['descripcion'],
@@ -247,6 +258,47 @@ function expediente_documental_seed_requisitos(PDO $pdo): void
             $s['tipo_verificacion'],
             (int) $s['orden'],
         ]);
+    }
+}
+
+/**
+ * Une filas duplicadas por (clave, id_plantel) — en especial id_plantel NULL,
+ * donde el UNIQUE de MySQL/MariaDB no impide repeticiones.
+ * Reasigna entregas al id más bajo y elimina el resto.
+ */
+function expediente_documental_dedupe_requisitos(PDO $pdo): void
+{
+    $grupos = $pdo->query(
+        'SELECT clave, IFNULL(id_plantel, 0) AS plantel_key, COUNT(*) AS n,
+                MIN(id_requisito) AS keep_id,
+                GROUP_CONCAT(id_requisito ORDER BY id_requisito) AS ids
+         FROM expediente_requisito
+         GROUP BY clave, IFNULL(id_plantel, 0)
+         HAVING COUNT(*) > 1'
+    )->fetchAll(PDO::FETCH_ASSOC);
+
+    if (!$grupos) {
+        return;
+    }
+
+    $stMove = $pdo->prepare(
+        'UPDATE IGNORE expediente_entrega SET id_requisito = ? WHERE id_requisito = ?'
+    );
+    $stDelEnt = $pdo->prepare('DELETE FROM expediente_entrega WHERE id_requisito = ?');
+    $stDelReq = $pdo->prepare('DELETE FROM expediente_requisito WHERE id_requisito = ?');
+
+    foreach ($grupos as $g) {
+        $keepId = (int) $g['keep_id'];
+        $ids = array_map('intval', explode(',', (string) $g['ids']));
+        foreach ($ids as $dupId) {
+            if ($dupId === $keepId) {
+                continue;
+            }
+            // Mueve entregas que no choquen con uq_exp_entrega; borra las que sí.
+            $stMove->execute([$keepId, $dupId]);
+            $stDelEnt->execute([$dupId]);
+            $stDelReq->execute([$dupId]);
+        }
     }
 }
 
@@ -870,6 +922,26 @@ function expediente_documental_guardar_requisito(PDO $pdo, array $data, int $idR
         (int) ($data['activo'] ?? 1) ? 1 : 0,
     ];
 
+    $idPlantelParam = $params[0];
+    if ($idPlantelParam === null) {
+        $stDup = $pdo->prepare(
+            'SELECT id_requisito FROM expediente_requisito
+             WHERE clave = ? AND id_plantel IS NULL AND id_requisito <> ?
+             LIMIT 1'
+        );
+        $stDup->execute([$clave, $idRequisito]);
+    } else {
+        $stDup = $pdo->prepare(
+            'SELECT id_requisito FROM expediente_requisito
+             WHERE clave = ? AND id_plantel = ? AND id_requisito <> ?
+             LIMIT 1'
+        );
+        $stDup->execute([$clave, (int) $idPlantelParam, $idRequisito]);
+    }
+    if ($stDup->fetchColumn()) {
+        return ['ok' => false, 'message' => 'Ya existe un requisito con esa clave en este alcance de plantel'];
+    }
+
     if ($idRequisito > 0) {
         $params[] = $idRequisito;
         $pdo->prepare(
@@ -893,19 +965,43 @@ function expediente_documental_guardar_requisito(PDO $pdo, array $data, int $idR
     return ['ok' => true, 'message' => 'Requisito creado', 'id_requisito' => $idNew];
 }
 
-/** @return list<array<string,mixed>> */
-function expediente_documental_listar_requisitos_admin(PDO $pdo): array
+/**
+ * @return array{rows:list<array<string,mixed>>,total:int,page:int,per_page:int,pages:int}
+ */
+function expediente_documental_listar_requisitos_admin(PDO $pdo, int $page = 1, int $perPage = 25): array
 {
     expediente_documental_ensure_schema($pdo);
     $idPlantel = plantel_scope_id($pdo);
+    $page = max(1, $page);
+    $perPage = max(5, min(100, $perPage));
+
+    $stCount = $pdo->prepare(
+        'SELECT COUNT(*) FROM expediente_requisito
+         WHERE id_plantel IS NULL OR id_plantel = ?'
+    );
+    $stCount->execute([$idPlantel]);
+    $total = (int) $stCount->fetchColumn();
+    $pages = max(1, (int) ceil($total / $perPage));
+    if ($page > $pages) {
+        $page = $pages;
+    }
+    $offset = ($page - 1) * $perPage;
+
     $st = $pdo->prepare(
         'SELECT * FROM expediente_requisito
          WHERE id_plantel IS NULL OR id_plantel = ?
-         ORDER BY categoria, orden, nombre'
+         ORDER BY categoria, orden, nombre, id_requisito
+         LIMIT ' . (int) $perPage . ' OFFSET ' . (int) $offset
     );
     $st->execute([$idPlantel]);
 
-    return $st->fetchAll(PDO::FETCH_ASSOC);
+    return [
+        'rows' => $st->fetchAll(PDO::FETCH_ASSOC),
+        'total' => $total,
+        'page' => $page,
+        'per_page' => $perPage,
+        'pages' => $pages,
+    ];
 }
 
 /** @return list<array<string,mixed>> */
