@@ -211,15 +211,22 @@ class HomeController extends Controller
             $id_especialidad = $request->id_especialidad;
         }
 
-        
+        $volverAlumno = redirect()->route('alumnos.show', $id);
 
+        if (empty($id_especialidad)) {
+            Session::flash('error', 'Selecciona una especialidad para actualizar documentos (colegiaturas).');
+            return $volverAlumno;
+        }
 
         Documento::with('alumno')->whereHas('alumno', function($q)use($id){
             return $q->where('id_alumno',$id);
         })->where('id_especialidad','=',$id_especialidad)->delete();
 
         $alumno = Alumno::with(['grupos','especialidades.precios'])->find($id);
-        $sucursal = optional(session('sucursal'));
+        if (!$alumno) {
+            Session::flash('error', 'Alumno no encontrado.');
+            return redirect()->route('home');
+        }
 
         try {
            
@@ -251,25 +258,18 @@ class HomeController extends Controller
                     break;
                 }
 
+            } else {
+                Session::flash('error', 'La especialidad seleccionada no está asociada al alumno.');
+                return $volverAlumno;
             }
         } catch (\Throwable $th) {
-
-            // dd($th->getTrace());
-
-            return response()->json([
-                'success'   => false,
-                'message'   => 'Ocurrio el siguiente error:' .$th->getMessage().' en la línea '.$th->getLine().' en el archivo: '.$th->getFile(),
-                // 'redirect'  => route('alumnos.show',$alumno),
-                // 'pago'      => $request->has('id_grupo') ? Pago::first()->where('id_alumno',$alumno->id)->latest()->first() : ''
-            ]);
-
-            Session::flash('error','Ocurrio el siguiente error: '.$th);
-            return redirect()->back();
-            
+            Session::flash('error', 'Ocurrió el siguiente error: '.$th->getMessage());
+            return $volverAlumno;
         }
 
-        Session::flash('success','Se generarón los documentos con éxito');
-        return redirect()->back();
+        Session::flash('success','Se generaron los documentos (colegiaturas) con éxito');
+        // No usar back(): sin Referer (común tras cambio de servidor/HTTPS) Laravel manda a inicio.
+        return $volverAlumno;
 
 
     }
@@ -355,7 +355,14 @@ class HomeController extends Controller
     public function generar_abonos_alumno($id_alumno){
    
         $alumno = Alumno::with('documentos.abonos')->find($id_alumno);
-        
+        if (!$alumno) {
+            Session::flash('error', 'Alumno no encontrado.');
+            return redirect()->route('home');
+        }
+
+        $volverAlumno = redirect()->route('alumnos.show', $id_alumno);
+
+        try {
                 $pagos = $alumno->pagos_caja;
 
                 // SE BORRAN LOS ABONOS A LOS DOCUMENTOS DEL ALUMNO
@@ -389,11 +396,9 @@ class HomeController extends Controller
 
                         if($documento->tipo == 'Colegiatura'){
                             
-                            if($alumno_especialidad->forma_pago == 'mensual'){
+                            if($alumno_especialidad && $alumno_especialidad->forma_pago == 'mensual'){
                                 
                                 // validar fecha limite de pronto pago
-                                echo '<br>Documento:'.$documento->id. ' Año: '.$documento->anio.' Mes:'.$documento->mes;
-                               
                                 $fecha_limite_pronto = Carbon::createFromFormat('Y-m-d',$documento->anio.'-'.$documento->mes.'-07');
                                 
                                 // SE CONVIERTE PRONTO PAGO EN PAGO SIN PRONTO PAGO
@@ -441,12 +446,18 @@ class HomeController extends Controller
                         // SE ACABARON LOS DOCUMENTOS Y SIGUE MONTO EN POSITIVO PARA ESE PAGO
                         // SE GENERAN LOS DOCUMENTOS ADELANTADOS
                         $especialidad = $pago->especialidad;
+                        if (!$especialidad) {
+                            continue;
+                        }
 
                         $mont_pactado = 1;
 
                         while($monto_pago > 0 && $mont_pactado > 0 ){
                             
                             $especialidad = $alumno->especialidades->where('id',$especialidad->id)->first();
+                            if (!$especialidad) {
+                                break;
+                            }
 
                             if ($especialidad->pivot->forma_pago == 'semanal') {
                                 $mont_pactado = $especialidad->pivot->monto;
@@ -466,11 +477,14 @@ class HomeController extends Controller
 
 
                 }
-            
-            
+        } catch (\Throwable $th) {
+            Session::flash('error', 'No se pudieron aplicar los pagos a documentos: '.$th->getMessage());
+            return $volverAlumno;
+        }
 
-        
-        return redirect()->back();
+        Session::flash('success', 'Se aplicaron los pagos a los documentos (colegiaturas).');
+        // No usar back(): sin Referer Laravel cae a / (inicio) tras el cambio de servidor.
+        return $volverAlumno;
 
     }
 

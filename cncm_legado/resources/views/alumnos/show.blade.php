@@ -317,7 +317,7 @@
 
                                         {!! Form::open(['route' => ['especiales.generar_documentos_alumno', $alumno->id], 'method' => 'POST', 'accept-charset' => 'UTF-8', 'enctype' => 'multipart/form-data','onsubmit' => "wait.modal('show')"]) !!}
                                             <div class="form-group">
-                                                {!! Form::label('id_especialidad','Selecciona la especialidad:') !!}
+                                                {!! Form::label('select_especialidad_documentos','Selecciona la especialidad:') !!}
                                                 {!! Form::select('id_especialidad', $alumno->especialidades->pluck('nombre','id')->prepend('TODAS',''), optional($alumno->especialidades->first())->id, ['id'=>'select_especialidad_documentos','class'=>'form-control w-100']) !!}
                                             </div>
                                             @role('administrador')

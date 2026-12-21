@@ -29,3 +29,14 @@ sudo -u www-data php artisan view:clear
 ```
 
 4. Pruebe en el celular: ventana privada → `https://adn.cncm.edu.mx` → login.
+
+## Botones «Actualizar documentos» / «Aplicar pagos a documentos» → inicio
+
+Esos botones regeneran colegiaturas (tabla `documentos`), no archivos PDF.
+
+Tras el cambio de servidor solían mandar a **inicio** por dos causas:
+
+1. `redirect()->back()` sin cabecera `Referer` cae a `/`.
+2. Sesión autenticada sin `session('sucursal')` → middleware `CheckSucursal` redirige a `home` en GET.
+
+El código ya redirige a `alumnos.show` y rehidrata la sucursal. Confirme también `APP_URL=https://…` (sin barra final) y limpie config/caché como arriba.
