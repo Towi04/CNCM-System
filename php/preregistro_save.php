@@ -125,6 +125,17 @@ if (!empty($data['id_especialidad'])) {
 }
 
 $avisoEdad = '';
+if (!empty($data['id_especialidad'])) {
+    $edadAuthPreview = preregistro_edad_requiere_autorizacion($pdo, [
+        'id_especialidad' => $data['id_especialidad'],
+        'edad' => $data['edad'],
+        'fecha_nacimiento' => $data['fecha_nacimiento'],
+        'edad_requiere_autorizacion' => 0,
+    ]);
+    if (!empty($edadAuthPreview['requiere'])) {
+        $avisoEdad = 'Se guardó con aviso: la edad no cumple el rango del curso; al inscribir se pedirá autorización de dirección o coordinación.';
+    }
+}
 
 try {
     $fotoPath = null;

@@ -169,6 +169,37 @@ function asistencia_puede_tomar(): bool
     return in_array($rol, ['admin', 'gerente', 'supervisor', 'coordinador', 'coordinacion', 'director'], true);
 }
 
+/** Imprimir lista de asistencia: cualquier staff autenticado salvo el portal alumno. */
+function asistencia_lista_puede_imprimir(): bool
+{
+    if (empty($_SESSION['user_id'])) {
+        return false;
+    }
+    if (function_exists('alumno_portal_es_alumno') && alumno_portal_es_alumno()) {
+        return false;
+    }
+    $rol = function_exists('rbac_rol_efectivo') ? rbac_rol_efectivo() : (string) ($_SESSION['rol'] ?? '');
+
+    return $rol !== '' && $rol !== 'alumno';
+}
+
+/**
+ * Incluir teléfonos en lista impresa / ver teléfonos en listados.
+ * Profesores y alumnos no; el resto del staff sí.
+ */
+function asistencia_lista_puede_incluir_telefonos(): bool
+{
+    if (!asistencia_lista_puede_imprimir()) {
+        return false;
+    }
+    if (function_exists('profesor_portal_es_profesor') && profesor_portal_es_profesor()) {
+        return false;
+    }
+    $rol = function_exists('rbac_rol_efectivo') ? rbac_rol_efectivo() : (string) ($_SESSION['rol'] ?? '');
+
+    return !in_array($rol, ['profesor', 'alumno'], true);
+}
+
 function asistencia_puede_movil(): bool
 {
     return false;

@@ -516,13 +516,6 @@ $gradoActual = $r['grado_estudios'] ?? '';
             <?php endforeach; ?>
 
           </select>
-          <?php if (!empty($mostrarOpcionKidsDual)): ?>
-            <p class="prereg-aviso-inline" style="font-size:0.82rem; color:#666; margin-top:4px;">
-              Para la mayoría de niños use <strong>KIDS — Inglés + Computación infantil</strong>.
-              Las opciones individuales quedan si solo tomará una materia.
-            </p>
-          <?php endif; ?>
-
           <p id="aviso-curso-cerrado" class="prereg-aviso-inline" style="display:none;">
 
             Este curso aún no abre inscripción. El sistema generará una alerta cuando abra.

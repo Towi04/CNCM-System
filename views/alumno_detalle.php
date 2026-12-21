@@ -552,10 +552,20 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           $modoK = $a['inscripcion_kids_modo'] ?? '';
           echo $modoK === 'dual' ? 'Inglés + Computación' : ($modoK === 'solo_ingles' ? 'Solo inglés' : ($modoK === 'solo_computacion' ? 'Solo computación' : '—'));
         ?></div>
+        <?php
+          $puedeVerTelefonosAlumno = function_exists('asistencia_lista_puede_incluir_telefonos')
+              ? asistencia_lista_puede_incluir_telefonos()
+              : (!alumno_portal_es_alumno() && !(function_exists('profesor_portal_es_profesor') && profesor_portal_es_profesor()));
+        ?>
+        <?php if ($puedeVerTelefonosAlumno): ?>
         <div><strong>Teléfono</strong><br><?php echo htmlspecialchars(trim((string) ($a['telefono'] ?? '')) !== '' ? (string) $a['telefono'] : '—'); ?></div>
         <div><strong>Teléfono alterno</strong><br><?php echo htmlspecialchars(trim((string) ($a['telefono2'] ?? '')) !== '' ? (string) $a['telefono2'] : '—'); ?></div>
+        <?php else: ?>
+        <div><strong>Teléfono</strong><br><span style="color:#888;">No disponible para su rol</span></div>
+        <div><strong>Teléfono alterno</strong><br><span style="color:#888;">—</span></div>
+        <?php endif; ?>
         <?php
-          $telsContacto = (!alumno_portal_es_alumno() && function_exists('alumno_telefonos_contacto'))
+          $telsContacto = ($puedeVerTelefonosAlumno && function_exists('alumno_telefonos_contacto'))
               ? alumno_telefonos_contacto($a)
               : [];
           if ($telsContacto !== []):
