@@ -169,6 +169,37 @@ function asistencia_puede_tomar(): bool
     return in_array($rol, ['admin', 'gerente', 'supervisor', 'coordinador', 'coordinacion', 'director'], true);
 }
 
+/** Imprimir lista de asistencia: cualquier staff autenticado salvo el portal alumno. */
+function asistencia_lista_puede_imprimir(): bool
+{
+    if (empty($_SESSION['user_id'])) {
+        return false;
+    }
+    if (function_exists('alumno_portal_es_alumno') && alumno_portal_es_alumno()) {
+        return false;
+    }
+    $rol = function_exists('rbac_rol_efectivo') ? rbac_rol_efectivo() : (string) ($_SESSION['rol'] ?? '');
+
+    return $rol !== '' && $rol !== 'alumno';
+}
+
+/**
+ * Incluir teléfonos en lista impresa / ver teléfonos en listados.
+ * Profesores y alumnos no; el resto del staff sí.
+ */
+function asistencia_lista_puede_incluir_telefonos(): bool
+{
+    if (!asistencia_lista_puede_imprimir()) {
+        return false;
+    }
+    if (function_exists('profesor_portal_es_profesor') && profesor_portal_es_profesor()) {
+        return false;
+    }
+    $rol = function_exists('rbac_rol_efectivo') ? rbac_rol_efectivo() : (string) ($_SESSION['rol'] ?? '');
+
+    return !in_array($rol, ['profesor', 'alumno'], true);
+}
+
 function asistencia_puede_movil(): bool
 {
     return false;
@@ -1090,6 +1121,22 @@ function asistencia_puntualidad_profesor(PDO $pdo, int $idProfesor, int $idPlant
 /** @return list<array<string,mixed>> */
 function asistencia_lista_puntualidad_dia(PDO $pdo, int $idPlantel, string $fecha): array
 {
+    $out = [];
+    foreach (asistencia_personal_universo_puntualidad($pdo, $idPlantel) as $u) {
+        $id = (int) $u['id_usuario'];
+        $punt = asistencia_puntualidad_profesor($pdo, $id, $idPlantel, $fecha);
+        $out[] = array_merge($u, $punt);
+    }
+    return $out;
+}
+
+/**
+ * Personal incluido en el reporte de puntualidad del plantel.
+ *
+ * @return list<array<string,mixed>>
+ */
+function asistencia_personal_universo_puntualidad(PDO $pdo, int $idPlantel): array
+{
     $stmt = $pdo->prepare(
         "SELECT DISTINCT u.id_usuario, u.nombre, u.apellido, u.codigo_huella, u.rol
          FROM usuarios u
@@ -1105,13 +1152,224 @@ function asistencia_lista_puntualidad_dia(PDO $pdo, int $idPlantel, string $fech
          ORDER BY u.rol, u.nombre, u.apellido"
     );
     $stmt->execute([$idPlantel, $idPlantel]);
-    $out = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $u) {
-        $id = (int) $u['id_usuario'];
-        $punt = asistencia_puntualidad_profesor($pdo, $id, $idPlantel, $fecha);
-        $out[] = array_merge($u, $punt);
+
+    return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
+/**
+ * Registro de puntualidad en un rango de fechas (una fila por persona/día).
+ *
+ * @return list<array<string,mixed>>
+ */
+function asistencia_lista_puntualidad_rango(PDO $pdo, int $idPlantel, string $fechaDesde, string $fechaHasta): array
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaDesde) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaHasta)) {
+        return [];
     }
+    if ($fechaDesde > $fechaHasta) {
+        [$fechaDesde, $fechaHasta] = [$fechaHasta, $fechaDesde];
+    }
+    $inicio = new DateTimeImmutable($fechaDesde);
+    $fin = new DateTimeImmutable($fechaHasta);
+    $dias = (int) $inicio->diff($fin)->days;
+    if ($dias > 92) {
+        $fin = $inicio->modify('+92 days');
+        $fechaHasta = $fin->format('Y-m-d');
+    }
+
+    $personal = asistencia_personal_universo_puntualidad($pdo, $idPlantel);
+    if ($personal === []) {
+        return [];
+    }
+
+    $ids = array_map(static fn(array $u): int => (int) $u['id_usuario'], $personal);
+    $checadas = [];
+    if ($ids !== []) {
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        $st = $pdo->prepare(
+            "SELECT id_usuario, fecha, hora_llegada, hora_salida, origen
+             FROM asistencia_personal
+             WHERE id_plantel = ? AND fecha BETWEEN ? AND ? AND id_usuario IN ($ph)"
+        );
+        $st->execute(array_merge([$idPlantel, $fechaDesde, $fechaHasta], $ids));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) {
+            $checadas[(int) $c['id_usuario'] . '|' . $c['fecha']] = $c;
+        }
+    }
+
+    $horariosEsperados = [];
+    $out = [];
+    for ($d = $inicio; $d <= $fin; $d = $d->modify('+1 day')) {
+        $fecha = $d->format('Y-m-d');
+        $dow = asistencia_dia_semana($fecha);
+        if (!isset($horariosEsperados[$dow])) {
+            $horariosEsperados[$dow] = [];
+            $stH = $pdo->prepare(
+                'SELECT g.id_profesor, MIN(gh.hora_inicio) AS hora_inicio
+                 FROM grupo_horarios gh
+                 INNER JOIN grupos g ON g.id_grupo = gh.id_grupo
+                 WHERE g.id_plantel = ? AND gh.dia_semana = ? AND gh.activo = 1
+                   AND g.id_profesor IS NOT NULL
+                 GROUP BY g.id_profesor'
+            );
+            $stH->execute([$idPlantel, $dow]);
+            foreach ($stH->fetchAll(PDO::FETCH_ASSOC) as $h) {
+                $horariosEsperados[$dow][(int) $h['id_profesor']] = (string) $h['hora_inicio'];
+            }
+        }
+
+        foreach ($personal as $u) {
+            $id = (int) $u['id_usuario'];
+            $key = $id . '|' . $fecha;
+            $rowChec = $checadas[$key] ?? null;
+            $horaEsperada = $horariosEsperados[$dow][$id] ?? null;
+            $horaLlegada = $rowChec['hora_llegada'] ?? null;
+            $horaSalida = $rowChec['hora_salida'] ?? null;
+            $origen = $rowChec['origen'] ?? null;
+
+            if (!$horaLlegada) {
+                $punt = [
+                    'codigo' => 'sin_registro',
+                    'etiqueta' => 'Sin registro de entrada',
+                    'minutos' => null,
+                    'hora_llegada' => null,
+                    'hora_esperada' => $horaEsperada,
+                    'hora_salida' => $horaSalida,
+                    'origen' => $origen,
+                ];
+            } elseif (!$horaEsperada) {
+                $punt = [
+                    'codigo' => 'sin_horario',
+                    'etiqueta' => 'Entrada ' . asistencia_format_hora((string) $horaLlegada) . ' (sin horario de grupo)',
+                    'minutos' => null,
+                    'hora_llegada' => $horaLlegada,
+                    'hora_esperada' => null,
+                    'hora_salida' => $horaSalida,
+                    'origen' => $origen,
+                ];
+            } else {
+                $diffMin = (int) round(
+                    (strtotime($fecha . ' ' . $horaLlegada) - strtotime($fecha . ' ' . $horaEsperada)) / 60
+                );
+                if ($diffMin <= -10) {
+                    $codigo = '10_min_antes';
+                    $etiqueta = '10 min antes o más';
+                } elseif ($diffMin <= 0) {
+                    $codigo = 'a_la_hora';
+                    $etiqueta = 'A la hora';
+                } elseif ($diffMin <= 5) {
+                    $codigo = '5_min_tarde';
+                    $etiqueta = '5 min tarde';
+                } else {
+                    $codigo = 'mas_5_tarde';
+                    $etiqueta = 'Más de 5 min tarde';
+                }
+                $punt = [
+                    'codigo' => $codigo,
+                    'etiqueta' => $etiqueta,
+                    'minutos' => $diffMin,
+                    'hora_llegada' => $horaLlegada,
+                    'hora_esperada' => $horaEsperada,
+                    'hora_salida' => $horaSalida,
+                    'origen' => $origen,
+                ];
+            }
+
+            $out[] = array_merge($u, $punt, ['fecha' => $fecha]);
+        }
+    }
+
     return $out;
+}
+
+/**
+ * Exporta CSV del registro de puntualidad.
+ * $modo: entrada | salida | ambas
+ */
+function asistencia_puntualidad_enviar_csv(PDO $pdo, int $idPlantel, string $fechaDesde, string $fechaHasta, string $modo): void
+{
+    $modo = strtolower(trim($modo));
+    if (!in_array($modo, ['entrada', 'salida', 'ambas'], true)) {
+        $modo = 'ambas';
+    }
+    $filas = asistencia_lista_puntualidad_rango($pdo, $idPlantel, $fechaDesde, $fechaHasta);
+
+    $columnas = ['fecha' => 'Fecha', 'persona' => 'Persona', 'rol' => 'Rol', 'pin' => 'PIN huella'];
+    if ($modo === 'entrada' || $modo === 'ambas') {
+        $columnas['primera_clase'] = 'Primera clase';
+        $columnas['entrada'] = 'Entrada';
+    }
+    if ($modo === 'salida' || $modo === 'ambas') {
+        $columnas['salida'] = 'Salida';
+    }
+    if ($modo === 'entrada' || $modo === 'ambas') {
+        $columnas['resultado'] = 'Resultado';
+        $columnas['minutos'] = 'Minutos';
+    }
+    $columnas['origen'] = 'Origen';
+
+    $csvRows = [];
+    foreach ($filas as $r) {
+        $row = [
+            'fecha' => (string) ($r['fecha'] ?? ''),
+            'persona' => trim(($r['nombre'] ?? '') . ' ' . ($r['apellido'] ?? '')),
+            'rol' => function_exists('rbac_etiqueta_rol')
+                ? rbac_etiqueta_rol((string) ($r['rol'] ?? ''))
+                : (string) ($r['rol'] ?? ''),
+            'pin' => (string) ($r['codigo_huella'] ?? ''),
+            'origen' => asistencia_origen_label($r['origen'] ?? null),
+        ];
+        if (isset($columnas['primera_clase'])) {
+            $row['primera_clase'] = !empty($r['hora_esperada'])
+                ? asistencia_format_hora((string) $r['hora_esperada'])
+                : '';
+        }
+        if (isset($columnas['entrada'])) {
+            $row['entrada'] = !empty($r['hora_llegada'])
+                ? asistencia_format_hora((string) $r['hora_llegada'])
+                : '';
+        }
+        if (isset($columnas['salida'])) {
+            $row['salida'] = !empty($r['hora_salida'])
+                ? asistencia_format_hora((string) $r['hora_salida'])
+                : '';
+        }
+        if (isset($columnas['resultado'])) {
+            $row['resultado'] = (string) ($r['etiqueta'] ?? '');
+        }
+        if (isset($columnas['minutos'])) {
+            $row['minutos'] = $r['minutos'] !== null && $r['minutos'] !== ''
+                ? (string) (int) $r['minutos']
+                : '';
+        }
+        // En modo solo salida omitir filas sin checada de salida (menos ruido).
+        if ($modo === 'salida' && ($row['salida'] ?? '') === '') {
+            continue;
+        }
+        $csvRows[] = $row;
+    }
+
+    $desdeSafe = preg_replace('/\D+/', '', $fechaDesde) ?: 'desde';
+    $hastaSafe = preg_replace('/\D+/', '', $fechaHasta) ?: 'hasta';
+    $filename = 'puntualidad_personal_' . $modo . '_' . $desdeSafe . '_' . $hastaSafe . '.csv';
+
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: no-store');
+    echo "\xEF\xBB\xBF";
+    $out = fopen('php://output', 'w');
+    if ($out === false) {
+        return;
+    }
+    fputcsv($out, array_values($columnas));
+    foreach ($csvRows as $f) {
+        $line = [];
+        foreach (array_keys($columnas) as $k) {
+            $line[] = $f[$k] ?? '';
+        }
+        fputcsv($out, $line);
+    }
+    fclose($out);
 }
 
 function asistencia_huella_api_key_valida(): bool

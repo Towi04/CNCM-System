@@ -155,7 +155,8 @@ function cuenta_digital_unificar_username(
     int $idUsuario,
     string $usernameDeseado,
     bool $actualizarMoodle = true,
-    ?int $idMoodle = null
+    ?int $idMoodle = null,
+    bool $actualizarEmail = false
 ): array {
     $usernameDeseado = cuenta_digital_sanitize_username($usernameDeseado);
     if ($usernameDeseado === '') {
@@ -167,19 +168,44 @@ function cuenta_digital_unificar_username(
         return $disp;
     }
 
-    $st = $pdo->prepare('SELECT id_usuario, username, email, moodle_user_id FROM usuarios WHERE id_usuario = ? LIMIT 1');
+    $st = $pdo->prepare('SELECT id_usuario, username, email, moodle_user_id, id_alumno FROM usuarios WHERE id_usuario = ? LIMIT 1');
     $st->execute([$idUsuario]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
     if (!$u) {
         return ['ok' => false, 'message' => 'Usuario HAY no encontrado'];
     }
 
+    $emailNuevo = null;
+    if ($actualizarEmail && function_exists('cuenta_dominio_email')) {
+        $emailNuevo = $usernameDeseado . '@' . cuenta_dominio_email();
+        $stEmail = $pdo->prepare('SELECT id_usuario FROM usuarios WHERE LOWER(email) = ? AND id_usuario <> ? LIMIT 1');
+        $stEmail->execute([strtolower($emailNuevo), $idUsuario]);
+        if ($stEmail->fetchColumn()) {
+            return ['ok' => false, 'message' => 'El correo «' . $emailNuevo . '» ya está en uso en HAY'];
+        }
+    }
+
     $detalle = ['hay' => ['ok' => true, 'de' => $u['username'], 'a' => $usernameDeseado]];
-    $pdo->prepare('UPDATE usuarios SET username = ? WHERE id_usuario = ?')->execute([$usernameDeseado, $idUsuario]);
+    if ($emailNuevo !== null) {
+        $pdo->prepare('UPDATE usuarios SET username = ?, email = ? WHERE id_usuario = ?')
+            ->execute([$usernameDeseado, $emailNuevo, $idUsuario]);
+        $detalle['hay']['email_de'] = $u['email'] ?? '';
+        $detalle['hay']['email_a'] = $emailNuevo;
+        if (!empty($u['id_alumno'])) {
+            $pdo->prepare('UPDATE alumnos SET email = ? WHERE id_alumno = ?')
+                ->execute([$emailNuevo, (int) $u['id_alumno']]);
+        }
+    } else {
+        $pdo->prepare('UPDATE usuarios SET username = ? WHERE id_usuario = ?')->execute([$usernameDeseado, $idUsuario]);
+    }
 
     $idM = $idMoodle ?? (int) ($u['moodle_user_id'] ?? 0);
     if ($actualizarMoodle && $idM > 0 && function_exists('moodle_user_update_fields')) {
-        $upd = moodle_user_update_fields($idM, ['username' => $usernameDeseado]);
+        $fields = ['username' => $usernameDeseado];
+        if ($emailNuevo !== null) {
+            $fields['email'] = $emailNuevo;
+        }
+        $upd = moodle_user_update_fields($idM, $fields);
         $detalle['moodle'] = $upd;
         if (empty($upd['ok'])) {
             return [
@@ -194,7 +220,275 @@ function cuenta_digital_unificar_username(
         'ok' => true,
         'message' => 'Username unificado: ' . $usernameDeseado,
         'username' => $usernameDeseado,
+        'email' => $emailNuevo,
         'detalle' => $detalle,
+    ];
+}
+
+/**
+ * Aplica login con letra de plantel a HAY + Moodle + Google para un alumno.
+ * No modifica numero_control.
+ *
+ * @return array<string, mixed>
+ */
+function cuenta_digital_aplicar_login_plantel(
+    PDO $pdo,
+    int $idAlumno,
+    int $idPlantel,
+    bool $dryRun = false
+): array {
+    cuenta_digital_ensure_schema($pdo);
+
+    $st = $pdo->prepare(
+        'SELECT a.id_alumno, a.id_plantel, a.numero_control, a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
+                u.username, u.email AS hay_email, u.moodle_user_id AS user_moodle_id
+         FROM alumnos a
+         LEFT JOIN usuarios u ON u.id_usuario = a.id_usuario
+         WHERE a.id_alumno = ? AND a.id_plantel = ?
+         LIMIT 1'
+    );
+    $st->execute([$idAlumno, $idPlantel]);
+    $al = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$al) {
+        return ['ok' => false, 'message' => 'Alumno no encontrado'];
+    }
+
+    $nc = trim((string) ($al['numero_control'] ?? ''));
+    if ($nc === '') {
+        return ['ok' => false, 'message' => 'Sin número de control'];
+    }
+    if (empty($al['id_usuario'])) {
+        return ['ok' => false, 'message' => 'El alumno no tiene cuenta HAY', 'skip' => true];
+    }
+
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    if ($slug === '' || !function_exists('cuenta_username_alumno_login')) {
+        return ['ok' => false, 'message' => 'Plantel sin letra de login configurada'];
+    }
+
+    $usernameNuevo = cuenta_username_alumno_login($nc, $slug);
+    $emailNuevo = function_exists('cuenta_email_alumno')
+        ? cuenta_email_alumno($nc, $slug)
+        : ($usernameNuevo . '@' . (function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx'));
+
+    $usernameActual = trim((string) ($al['username'] ?? ''));
+    $emailActual = strtolower(trim((string) (($al['hay_email'] ?? '') ?: ($al['alumno_email'] ?? ''))));
+    $yaOk = strcasecmp($usernameActual, $usernameNuevo) === 0
+        && ($emailActual === '' || strcasecmp($emailActual, $emailNuevo) === 0);
+
+    $plan = [
+        'id_alumno' => $idAlumno,
+        'numero_control' => $nc,
+        'plantel_slug' => $slug,
+        'username_de' => $usernameActual,
+        'username_a' => $usernameNuevo,
+        'email_de' => $emailActual,
+        'email_a' => $emailNuevo,
+        'ya_actualizado' => $yaOk,
+    ];
+
+    if ($yaOk) {
+        return [
+            'ok' => true,
+            'message' => 'Ya tiene login con prefijo de plantel',
+            'skip' => true,
+            'plan' => $plan,
+        ];
+    }
+
+    if ($dryRun) {
+        return [
+            'ok' => true,
+            'message' => 'Dry-run: se renombraría a ' . $usernameNuevo,
+            'dry_run' => true,
+            'plan' => $plan,
+        ];
+    }
+
+    $detalle = [];
+    $idUsuario = (int) $al['id_usuario'];
+    $idMoodle = (int) (($al['moodle_user_id'] ?? 0) ?: ($al['user_moodle_id'] ?? 0));
+
+    $uni = cuenta_digital_unificar_username($pdo, $idUsuario, $usernameNuevo, true, $idMoodle > 0 ? $idMoodle : null, true);
+    $detalle['hay_moodle'] = $uni;
+    if (empty($uni['ok'])) {
+        return [
+            'ok' => false,
+            'message' => (string) ($uni['message'] ?? 'Falló actualización HAY/Moodle'),
+            'plan' => $plan,
+            'detalle' => $detalle,
+        ];
+    }
+
+    // Google: renombrar si existe el correo viejo; si no, asegurar el nuevo.
+    $google = ['ok' => true, 'message' => 'Google omitido', 'omitido' => true];
+    if (function_exists('google_enabled') && google_enabled()) {
+        $emailViejoCandidates = array_values(array_unique(array_filter([
+            $emailActual,
+            function_exists('cuenta_email_alumno') ? cuenta_email_alumno($nc) : '', // legacy sin letra
+            function_exists('cuenta_nc_sin_letra_login')
+                ? (cuenta_nc_sin_letra_login($nc) . '@' . cuenta_dominio_email())
+                : '',
+        ])));
+        $renamed = false;
+        foreach ($emailViejoCandidates as $emailViejo) {
+            $emailViejo = strtolower(trim($emailViejo));
+            if ($emailViejo === '' || $emailViejo === $emailNuevo) {
+                continue;
+            }
+            if (!function_exists('google_usuario_existe')) {
+                break;
+            }
+            $ex = google_usuario_existe($emailViejo);
+            if (empty($ex['ok']) || empty($ex['existe'])) {
+                continue;
+            }
+            if (function_exists('google_renombrar_usuario')) {
+                $google = google_renombrar_usuario($emailViejo, $emailNuevo);
+                $renamed = !empty($google['ok']);
+                break;
+            }
+        }
+        if (!$renamed && function_exists('cuenta_google_asegurar')) {
+            $stN = $pdo->prepare('SELECT nombres, apellido_paterno, apellido_materno FROM alumnos WHERE id_alumno = ? LIMIT 1');
+            $stN->execute([$idAlumno]);
+            $nom = $stN->fetch(PDO::FETCH_ASSOC) ?: [];
+            $google = cuenta_google_asegurar(
+                trim((string) ($nom['nombres'] ?? '')),
+                trim((string) (($nom['apellido_paterno'] ?? '') . ' ' . ($nom['apellido_materno'] ?? ''))),
+                $emailNuevo,
+                false
+            );
+        }
+    }
+    $detalle['google'] = $google;
+
+    $okGoogle = !empty($google['ok']) || !empty($google['omitido']);
+    if (!$okGoogle) {
+        return [
+            'ok' => false,
+            'message' => 'HAY/Moodle OK pero Google falló: ' . ($google['message'] ?? ''),
+            'plan' => $plan,
+            'detalle' => $detalle,
+            'username' => $usernameNuevo,
+            'email' => $emailNuevo,
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'message' => 'Login actualizado a ' . $usernameNuevo,
+        'plan' => $plan,
+        'detalle' => $detalle,
+        'username' => $usernameNuevo,
+        'email' => $emailNuevo,
+    ];
+}
+
+/**
+ * Candidatos a renombrar en un plantel (username = NC sin letra).
+ *
+ * @return list<array<string,mixed>>
+ */
+function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int $limit = 0): array
+{
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    $letra = function_exists('cuenta_letra_plantel') ? cuenta_letra_plantel($slug) : '';
+    if ($letra === '' || !function_exists('cuenta_username_alumno_login')) {
+        return [];
+    }
+
+    $st = $pdo->prepare(
+        'SELECT a.id_alumno, a.numero_control, a.email AS alumno_email, a.id_usuario,
+                u.username, u.email AS hay_email
+         FROM alumnos a
+         INNER JOIN usuarios u ON u.id_usuario = a.id_usuario
+         WHERE a.id_plantel = ?
+           AND a.numero_control IS NOT NULL AND TRIM(a.numero_control) <> \'\'
+         ORDER BY a.id_alumno ASC'
+    );
+    $st->execute([$idPlantel]);
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+        $nc = trim((string) ($row['numero_control'] ?? ''));
+        $user = strtolower(trim((string) ($row['username'] ?? '')));
+        $esperado = strtolower(cuenta_username_alumno_login($nc, $slug));
+        if ($esperado === '' || $user === $esperado) {
+            continue;
+        }
+        // Solo renombra cuentas que aún lucen como NC crudo (o email local = NC).
+        $ncToken = function_exists('cuenta_nc_sin_letra_login')
+            ? cuenta_nc_sin_letra_login($nc)
+            : preg_replace('/\D+/', '', $nc);
+        $emailLocal = strtolower((string) explode('@', (string) ($row['hay_email'] ?? ''), 2)[0]);
+        if ($user !== strtolower($ncToken) && $user !== strtolower($nc) && $emailLocal !== strtolower($ncToken)) {
+            continue;
+        }
+        $out[] = $row;
+        if ($limit > 0 && count($out) >= $limit) {
+            break;
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * Bulk dry-run o aplicación de prefijo de plantel.
+ *
+ * @return array<string, mixed>
+ */
+function cuenta_digital_bulk_prefijo_plantel(
+    PDO $pdo,
+    int $idPlantel,
+    bool $dryRun = true,
+    int $limit = 0
+): array {
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    $candidatos = cuenta_digital_candidatos_prefijo_plantel($pdo, $idPlantel, $limit);
+    $resultados = [];
+    $ok = 0;
+    $fail = 0;
+    $skip = 0;
+
+    foreach ($candidatos as $c) {
+        $idAl = (int) ($c['id_alumno'] ?? 0);
+        $res = cuenta_digital_aplicar_login_plantel($pdo, $idAl, $idPlantel, $dryRun);
+        $resultados[] = array_merge(['id_alumno' => $idAl], $res);
+        if (!empty($res['skip'])) {
+            $skip++;
+        } elseif (!empty($res['ok'])) {
+            $ok++;
+        } else {
+            $fail++;
+        }
+    }
+
+    return [
+        'ok' => $fail === 0,
+        'message' => sprintf(
+            '%s plantel %s: %d candidatos · %d ok · %d omitidos · %d error',
+            $dryRun ? 'Dry-run' : 'Aplicado',
+            $slug !== '' ? $slug : (string) $idPlantel,
+            count($candidatos),
+            $ok,
+            $skip,
+            $fail
+        ),
+        'dry_run' => $dryRun,
+        'plantel_slug' => $slug,
+        'id_plantel' => $idPlantel,
+        'total' => count($candidatos),
+        'ok_count' => $ok,
+        'skip_count' => $skip,
+        'fail_count' => $fail,
+        'resultados' => $resultados,
     ];
 }
 

@@ -112,6 +112,64 @@ function preregistro_ensure_schema(PDO $pdo): void
         escuelas_ensure_schema($pdo);
     }
     plantel_ensure_column($pdo, 'preregistros', 'id_escuela_origen', 'INT UNSIGNED NULL', 'medio_entero_otro');
+    // dual | solo_ingles | solo_computacion | '' — intención kids en pre-registro
+    plantel_ensure_column($pdo, 'preregistros', 'inscripcion_kids_modo', "VARCHAR(20) NOT NULL DEFAULT ''", 'id_especialidad');
+}
+
+/**
+ * IDs de especialidades infantiles (ING-K / COMP-K) con alias.
+ *
+ * @return array{ingles:int,computacion:int}
+ */
+function preregistro_ids_especialidad_kids(PDO $pdo): array
+{
+    $out = ['ingles' => 0, 'computacion' => 0];
+    if (function_exists('grupo_id_especialidad_infantil')) {
+        $out['ingles'] = (int) (grupo_id_especialidad_infantil($pdo, 'ingles') ?? 0);
+        $out['computacion'] = (int) (grupo_id_especialidad_infantil($pdo, 'computacion') ?? 0);
+    }
+    if (($out['ingles'] <= 0 || $out['computacion'] <= 0) && function_exists('combo_ids_kids')) {
+        $c = combo_ids_kids($pdo);
+        if ($out['ingles'] <= 0) {
+            $out['ingles'] = (int) ($c['ingles'] ?? 0);
+        }
+        if ($out['computacion'] <= 0) {
+            $out['computacion'] = (int) ($c['computacion'] ?? 0);
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * Interpreta la especialidad del formulario: soporta valor sintético kids_dual.
+ *
+ * @return array{id_especialidad:?int,inscripcion_kids_modo:string}
+ */
+function preregistro_resolver_especialidad_post(PDO $pdo, string $rawEsp): array
+{
+    $raw = trim($rawEsp);
+    $kids = preregistro_ids_especialidad_kids($pdo);
+    if ($raw === 'kids_dual' || strcasecmp($raw, 'kids') === 0) {
+        $id = $kids['ingles'] > 0 ? $kids['ingles'] : ($kids['computacion'] > 0 ? $kids['computacion'] : null);
+
+        return [
+            'id_especialidad' => $id,
+            'inscripcion_kids_modo' => 'dual',
+        ];
+    }
+    $id = (int) $raw;
+    if ($id <= 0) {
+        return ['id_especialidad' => null, 'inscripcion_kids_modo' => ''];
+    }
+    $modo = '';
+    if ($id === (int) $kids['ingles'] && (int) $kids['ingles'] > 0) {
+        $modo = 'solo_ingles';
+    } elseif ($id === (int) $kids['computacion'] && (int) $kids['computacion'] > 0) {
+        $modo = 'solo_computacion';
+    }
+
+    return ['id_especialidad' => $id, 'inscripcion_kids_modo' => $modo];
 }
 
 /** Gerente/supervisor puede reasignar comisión o vincular entrevista. */
@@ -1096,7 +1154,7 @@ function preregistro_datos_ticket_apartado(PDO $pdo, int $idPrereg, int $idPlant
         'monto_fmt' => catalog_format_mxn((float) ($row['monto_apartado'] ?? 0)),
         'prospecto' => preregistro_nombre_completo($row),
         'telefono' => $row['telefono'] ?? '',
-        'especialidad' => $row['especialidad_nombre'] ?? '—',
+        'especialidad' => preregistro_especialidad_etiqueta($row),
         'asesor' => $row['asesor_nombre'] ?? '',
         'plantel' => $plantel['nombre'] ?? 'CNCM',
         'id_preregistro' => $idPrereg,
@@ -1286,6 +1344,11 @@ function preregistro_evaluar_alertas_guardado(PDO $pdo, int $idPrereg, array $da
 {
     $idPlantel = (int) $data['id_plantel'];
     $idEsp = (int) ($data['id_especialidad'] ?? 0);
+    $edad = isset($data['edad']) ? (int) $data['edad'] : null;
+    if ($edad !== null && $edad < 0) {
+        $edad = null;
+    }
+    preregistro_actualizar_flag_edad($pdo, $idPrereg, $idPlantel, $idEsp > 0 ? $idEsp : null, $edad);
 
     if ($idEsp > 0) {
         $e = $pdo->prepare('SELECT nombre, inscripcion_abierta FROM especialidades WHERE id_especialidad = ? LIMIT 1');
@@ -1482,6 +1545,17 @@ function preregistro_comision_label_from_row(array $p): string
 }
 
 /** @return array<int, string> */
+/** Etiqueta de especialidad para listados (incluye KIDS dual). */
+function preregistro_especialidad_etiqueta(array $p): string
+{
+    if (trim((string) ($p['inscripcion_kids_modo'] ?? '')) === 'dual') {
+        return 'KIDS — Inglés + Computación infantil';
+    }
+    $n = trim((string) ($p['especialidad_nombre'] ?? ''));
+
+    return $n !== '' ? $n : '—';
+}
+
 function preregistro_datatable_cells(array $p, array $labels): array
 {
     $id = (int) $p['id_preregistro'];

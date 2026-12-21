@@ -97,15 +97,28 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
         ];
     }
 
-    $username = trim((string) ($al['numero_control'] ?? ''));
-    if ($username === '') {
+    $nc = trim((string) ($al['numero_control'] ?? ''));
+    if ($nc === '') {
         return ['ok' => false, 'message' => 'El alumno no tiene número de control'];
     }
+
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    $username = function_exists('cuenta_username_alumno_login')
+        ? cuenta_username_alumno_login($nc, $slug)
+        : $nc;
 
     if (function_exists('cuenta_externa_preparar_alumno')) {
         $prep = cuenta_externa_preparar_alumno($pdo, $idAlumno, $idPlantel);
         if (empty($prep['ok'])) {
             return $prep;
+        }
+        if (!empty($prep['username'])) {
+            $username = (string) $prep['username'];
+        }
+        if (!empty($prep['email'])) {
+            $emailInst = (string) $prep['email'];
         }
     } elseif (function_exists('moodle_user_ensure_alumno')) {
         $mRes = usuario_moodle_asegurar_alumno($pdo, $idAlumno, $idPlantel);
@@ -114,9 +127,11 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
         }
     }
 
-    $emailInst = function_exists('cuenta_email_alumno')
-        ? cuenta_email_alumno($username)
-        : (strtolower($username) . '@' . INSTITUTIONAL_EMAIL_DOMAIN);
+    if (!isset($emailInst)) {
+        $emailInst = function_exists('cuenta_email_alumno')
+            ? cuenta_email_alumno($nc, $slug !== '' ? $slug : null, $pdo)
+            : (strtolower($username) . '@' . INSTITUTIONAL_EMAIL_DOMAIN);
+    }
 
     $dup = $pdo->prepare('SELECT id_usuario, id_alumno FROM usuarios WHERE username = ? OR LOWER(email) = ? LIMIT 1');
     $dup->execute([$username, $emailInst]);

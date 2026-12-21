@@ -67,10 +67,21 @@ if ($grado !== null && $grado !== '' && !in_array($grado, $gradosValidos, true))
     $grado = null;
 }
 
+preregistro_ensure_schema($pdo);
+$espResuelta = preregistro_resolver_especialidad_post($pdo, (string) ($_POST['id_especialidad'] ?? ''));
+if (($espResuelta['inscripcion_kids_modo'] ?? '') === 'dual' && empty($espResuelta['id_especialidad'])) {
+    hay_json_response([
+        'status' => 'error',
+        'message' => 'No hay especialidades infantiles (ING-K / COMP-K) activas para registrar KIDS.',
+    ]);
+    exit;
+}
+
 $data = [
     'id_plantel' => $idPlantel,
     'id_usuario_registro' => $userId,
-    'id_especialidad' => (int) ($_POST['id_especialidad'] ?? 0) ?: null,
+    'id_especialidad' => $espResuelta['id_especialidad'],
+    'inscripcion_kids_modo' => (string) ($espResuelta['inscripcion_kids_modo'] ?? ''),
     'nombres' => $nombres,
     'apellido_paterno' => $apPat,
     'apellido_materno' => trim((string) ($_POST['apellido_materno'] ?? '')),
@@ -114,6 +125,17 @@ if (!empty($data['id_especialidad'])) {
 }
 
 $avisoEdad = '';
+if (!empty($data['id_especialidad'])) {
+    $edadAuthPreview = preregistro_edad_requiere_autorizacion($pdo, [
+        'id_especialidad' => $data['id_especialidad'],
+        'edad' => $data['edad'],
+        'fecha_nacimiento' => $data['fecha_nacimiento'],
+        'edad_requiere_autorizacion' => 0,
+    ]);
+    if (!empty($edadAuthPreview['requiere'])) {
+        $avisoEdad = 'Se guardó con aviso: la edad no cumple el rango del curso; al inscribir se pedirá autorización de dirección o coordinación.';
+    }
+}
 
 try {
     $fotoPath = null;
@@ -187,7 +209,7 @@ try {
     if ($id > 0) {
         $stmt = $pdo->prepare(
             'UPDATE preregistros SET
-                id_especialidad=?, nombres=?, apellido_paterno=?, apellido_materno=?,
+                id_especialidad=?, inscripcion_kids_modo=?, nombres=?, apellido_paterno=?, apellido_materno=?,
                 fecha_nacimiento=?, edad=?, medio_entero=?, medio_entero_otro=?, id_escuela_origen=?,
                 domicilio=?, colonia=?, municipio=?, telefono=?, telefono2=?, email=?, codigo_postal=?,
                 ocupacion=?, grado_estudios=?, padre_tutor=?, objetivo_inscripcion=?,
@@ -198,7 +220,7 @@ try {
              WHERE id_preregistro=? AND id_plantel=?'
         );
         $stmt->execute([
-            $data['id_especialidad'], $data['nombres'], $data['apellido_paterno'], $data['apellido_materno'],
+            $data['id_especialidad'], $data['inscripcion_kids_modo'], $data['nombres'], $data['apellido_paterno'], $data['apellido_materno'],
             $data['fecha_nacimiento'], $data['edad'], $data['medio_entero'], $data['medio_entero_otro'], $data['id_escuela_origen'],
             $data['domicilio'], $data['colonia'], $data['municipio'], $data['telefono'], $data['telefono2'],
             $data['email'], $data['codigo_postal'], $data['ocupacion'], $data['grado_estudios'],
@@ -210,42 +232,50 @@ try {
         ]);
         $idPrereg = $id;
     } else {
+        // Anti-doble clic: mismo plantel + nombre (+ teléfono si hay) en los últimos 10 min.
         $telDup = preg_replace('/\D+/', '', (string) ($data['telefono'] ?? ''));
+        $dupSql = 'SELECT id_preregistro FROM preregistros
+             WHERE id_plantel = ? AND nombres = ? AND apellido_paterno = ?
+               AND creado_en >= DATE_SUB(NOW(), INTERVAL 10 MINUTE)';
+        $dupParams = [$idPlantel, $data['nombres'], $data['apellido_paterno']];
         if ($telDup !== '') {
-            $dup = $pdo->prepare(
-                'SELECT id_preregistro FROM preregistros
-                 WHERE id_plantel = ? AND nombres = ? AND apellido_paterno = ?
-                   AND REPLACE(REPLACE(REPLACE(telefono, \' \', \'\'), \'-\', \'\'), \'+\', \'\') LIKE ?
-                   AND creado_en >= DATE_SUB(NOW(), INTERVAL 60 SECOND)
-                 ORDER BY id_preregistro DESC LIMIT 1'
-            );
-            $dup->execute([$idPlantel, $data['nombres'], $data['apellido_paterno'], '%' . $telDup . '%']);
-            $dupId = (int) $dup->fetchColumn();
-            if ($dupId > 0) {
-                hay_json_response([
-                    'status' => 'ok',
-                    'message' => 'Pre-registro guardado',
-                    'seccion' => 'pre_registro_alumnos',
-                    'id_preregistro' => $dupId,
-                    'duplicado_evitado' => true,
-                ]);
-                exit;
-            }
+            $dupSql .= ' AND REPLACE(REPLACE(REPLACE(IFNULL(telefono,\'\'), \' \', \'\'), \'-\', \'\'), \'+\', \'\') LIKE ?';
+            $dupParams[] = '%' . $telDup . '%';
+        }
+        $dupSql .= ' ORDER BY id_preregistro DESC LIMIT 1';
+        $dup = $pdo->prepare($dupSql);
+        $dup->execute($dupParams);
+        $dupId = (int) $dup->fetchColumn();
+        if ($dupId > 0) {
+            hay_json_response([
+                'status' => 'ok',
+                'message' => 'Pre-registro ya guardado (se evitó un registro duplicado)',
+                'seccion' => 'pre_registro_alumnos',
+                'id_preregistro' => $dupId,
+                'duplicado_evitado' => true,
+                'params' => [
+                    'ok' => '1',
+                    'dup' => '1',
+                    'id_preregistro' => (string) $dupId,
+                    'msg' => 'Pre-registro ya guardado (se evitó un registro duplicado)',
+                ],
+            ]);
+            exit;
         }
 
         $stmt = $pdo->prepare(
             'INSERT INTO preregistros (
-                id_plantel, id_usuario_registro, id_especialidad, nombres, apellido_paterno, apellido_materno,
+                id_plantel, id_usuario_registro, id_especialidad, inscripcion_kids_modo, nombres, apellido_paterno, apellido_materno,
                 fecha_nacimiento, edad, medio_entero, medio_entero_otro, id_escuela_origen, domicilio, colonia, municipio,
                 telefono, telefono2, email, codigo_postal, ocupacion, grado_estudios, padre_tutor,
                 objetivo_inscripcion, enfermedad_cronica, enfermedad_detalle, observaciones,
                 tiene_apartado, monto_apartado, requiere_factura, factura_rfc, factura_curp,
                 factura_telefono, factura_razon_social, factura_correo, factura_domicilio_fiscal,
                 foto, factura_constancia_path
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
         );
         $stmt->execute([
-            $idPlantel, $userId, $data['id_especialidad'], $data['nombres'], $data['apellido_paterno'],
+            $idPlantel, $userId, $data['id_especialidad'], $data['inscripcion_kids_modo'], $data['nombres'], $data['apellido_paterno'],
             $data['apellido_materno'], $data['fecha_nacimiento'], $data['edad'], $data['medio_entero'],
             $data['medio_entero_otro'], $data['id_escuela_origen'], $data['domicilio'], $data['colonia'], $data['municipio'],
             $data['telefono'], $data['telefono2'], $data['email'], $data['codigo_postal'],
@@ -312,6 +342,11 @@ try {
         'seccion' => 'pre_registro_alumnos',
         'id_preregistro' => $idPrereg,
         'aviso_edad' => $avisoEdad,
+        'params' => [
+            'ok' => '1',
+            'id_preregistro' => (string) $idPrereg,
+            'msg' => $msgOk,
+        ],
     ]);
 } catch (PDOException $e) {
     hay_json_response(['status' => 'error', 'message' => 'Error BD: ' . $e->getMessage()]);

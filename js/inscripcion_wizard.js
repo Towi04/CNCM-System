@@ -424,6 +424,17 @@
     return data.grupos || {};
   }
 
+  function etiquetaGrupo(g) {
+    if (!g) return 'Grupo';
+    if (g.etiqueta) return g.etiqueta;
+    let base = g.clave || 'Grupo';
+    const ant = (g.clave_anterior || '').trim();
+    if (ant && ant.toLowerCase() !== String(base).toLowerCase()) {
+      base += ' (' + ant + ')';
+    }
+    return base;
+  }
+
   function llenarSelectGrupos(sel, gruposData, modoAvanzado) {
     if (!sel) return;
     sel.innerHTML = '<option value="">— Seleccione un grupo —</option>';
@@ -435,8 +446,8 @@
         const o = document.createElement('option');
         o.value = g.id_grupo;
         const fi = g.fecha_inicio ? ' · inicio ' + g.fecha_inicio : '';
-        const fase = g.clave_fase ? ' (' + g.clave_fase + ')' : '';
-        o.textContent = g.clave + fase + fi;
+        const fase = g.clave_fase ? ' · ' + g.clave_fase : '';
+        o.textContent = etiquetaGrupo(g) + fase + fi;
         og.appendChild(o);
       });
       if (og.children.length) sel.appendChild(og);
@@ -941,8 +952,8 @@
         const o = document.createElement('option');
         o.value = g.id_grupo;
         const fi = g.fecha_inicio ? ' · inicio ' + g.fecha_inicio : '';
-        const fase = g.clave_fase ? ' (' + g.clave_fase + ')' : '';
-        o.textContent = g.clave + fase + fi;
+        const fase = g.clave_fase ? ' · ' + g.clave_fase : '';
+        o.textContent = etiquetaGrupo(g) + fase + fi;
         og.appendChild(o);
       });
       if (og.children.length) sel.appendChild(og);
@@ -1138,6 +1149,20 @@
       if (data.status !== 'ok') throw new Error(data.message || 'Error');
       applyResumen(data);
       await loadGrupos(data.id_alumno, data.id_especialidad);
+      // Pre-registro KIDS dual: preselecciona la regla infantil (IK+CK).
+      if (data.inscripcion_kids_modo === 'dual' && data.id_regla_sugerida) {
+        const optDesc = document.getElementById('insc-opt-descuento') || $insc('insc-opt-descuento');
+        if (optDesc && !optDesc.checked) {
+          optDesc.checked = true;
+          optDesc.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        await cargarReglasDescuento();
+        const sel = $insc('insc-wizard-regla-desc');
+        if (sel) {
+          sel.value = String(data.id_regla_sugerida);
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
     } catch (err) {
       showMsg(false, err.message || 'Error');
     }

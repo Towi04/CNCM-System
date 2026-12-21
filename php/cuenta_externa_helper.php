@@ -71,10 +71,102 @@ function cuenta_normalizar_token(string $texto): string
     return (string) preg_replace('/[^a-z0-9]/', '', $texto);
 }
 
-/** Correo institucional del alumno: {numero_control}@dominio */
-function cuenta_email_alumno(string $numeroControl): string
+/**
+ * Letra de login por plantel (solo cuentas; no cambia numero_control).
+ * g=guerrero, c=celaya, s=salamanca, f=fuentes.
+ */
+function cuenta_letra_plantel(string $slug): string
 {
-    $local = cuenta_normalizar_token($numeroControl);
+    $slug = strtolower(trim($slug));
+    $mapa = [
+        'guerrero' => 'g',
+        'celaya' => 'c',
+        'salamanca' => 's',
+        'fuentes' => 'f',
+    ];
+
+    return $mapa[$slug] ?? '';
+}
+
+/** @return array<string, string> slug => letra */
+function cuenta_letras_plantel_mapa(): array
+{
+    return [
+        'guerrero' => 'g',
+        'celaya' => 'c',
+        'salamanca' => 's',
+        'fuentes' => 'f',
+    ];
+}
+
+/** Quita letra de plantel al inicio si el resto es numérico (g1234 → 1234). */
+function cuenta_nc_sin_letra_login(string $numeroControl): string
+{
+    $t = cuenta_normalizar_token($numeroControl);
+    if ($t === '') {
+        return '';
+    }
+    if (preg_match('/^[gcsf](\d+)$/', $t, $m)) {
+        return $m[1];
+    }
+
+    return $t;
+}
+
+function cuenta_plantel_slug_desde(PDO $pdo, int|string|null $idOrSlug): string
+{
+    if ($idOrSlug === null || $idOrSlug === '') {
+        return '';
+    }
+    if (is_string($idOrSlug) && !is_numeric($idOrSlug)) {
+        return strtolower(trim($idOrSlug));
+    }
+    if (!function_exists('plantel_find')) {
+        return '';
+    }
+    $p = plantel_find($pdo, is_numeric($idOrSlug) ? (int) $idOrSlug : (string) $idOrSlug);
+
+    return strtolower(trim((string) ($p['slug'] ?? '')));
+}
+
+/**
+ * Username de login del alumno: {letra}{numero_control} (ej. g1234).
+ * Idempotente si ya trae la letra correcta.
+ */
+function cuenta_username_alumno_login(string $numeroControl, string $plantelSlug): string
+{
+    $letra = cuenta_letra_plantel($plantelSlug);
+    $nc = cuenta_nc_sin_letra_login($numeroControl);
+    if ($nc === '') {
+        return '';
+    }
+    if ($letra === '') {
+        return $nc;
+    }
+
+    return $letra . $nc;
+}
+
+/**
+ * Correo institucional del alumno: {letra}{nc}@dominio.
+ * $plantelSlugOrId puede ser slug, id_plantel o null (sin letra, legacy).
+ */
+function cuenta_email_alumno(string $numeroControl, string|int|null $plantelSlugOrId = null, ?PDO $pdo = null): string
+{
+    $slug = '';
+    if ($plantelSlugOrId !== null && $plantelSlugOrId !== '') {
+        if (is_string($plantelSlugOrId) && !is_numeric($plantelSlugOrId)) {
+            $slug = strtolower(trim($plantelSlugOrId));
+        } elseif ($pdo instanceof PDO) {
+            $slug = cuenta_plantel_slug_desde($pdo, $plantelSlugOrId);
+        }
+    }
+    $local = $slug !== ''
+        ? cuenta_username_alumno_login($numeroControl, $slug)
+        : cuenta_nc_sin_letra_login($numeroControl);
+    if ($local === '') {
+        $local = cuenta_normalizar_token($numeroControl);
+    }
     if ($local === '') {
         return '';
     }
@@ -231,7 +323,7 @@ function cuenta_google_asegurar(string $nombre, string $apellido, string $email,
 function cuenta_externa_preparar_alumno(PDO $pdo, int $idAlumno, int $idPlantel): array
 {
     $st = $pdo->prepare(
-        'SELECT id_alumno, nombres, apellido_paterno, apellido_materno, numero_control, email
+        'SELECT id_alumno, id_plantel, nombres, apellido_paterno, apellido_materno, numero_control, email
          FROM alumnos WHERE id_alumno = ? AND id_plantel = ? LIMIT 1'
     );
     $st->execute([$idAlumno, $idPlantel]);
@@ -245,7 +337,9 @@ function cuenta_externa_preparar_alumno(PDO $pdo, int $idAlumno, int $idPlantel)
         return ['ok' => false, 'message' => 'El alumno no tiene número de control'];
     }
 
-    $email = cuenta_email_alumno($nc);
+    $slug = cuenta_plantel_slug_desde($pdo, $idPlantel);
+    $username = cuenta_username_alumno_login($nc, $slug);
+    $email = cuenta_email_alumno($nc, $slug !== '' ? $slug : null, $pdo);
     $nombre = trim((string) ($al['nombres'] ?? ''));
     $apellido = trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? '')));
 
@@ -275,6 +369,7 @@ function cuenta_externa_preparar_alumno(PDO $pdo, int $idAlumno, int $idPlantel)
         'ok' => true,
         'message' => implode(' · ', array_filter($msgs)),
         'email' => $email,
+        'username' => $username,
         'moodle_ok' => $moodleOk,
         'moodle_error' => $moodleError,
     ];

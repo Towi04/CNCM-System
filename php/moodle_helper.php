@@ -327,17 +327,33 @@ function moodle_user_payload_from_alumno(array $al): array
     $lastname = trim((string) ($al['apellido_paterno'] ?? $al['apellido'] ?? ''));
     $lastname2 = trim((string) ($al['apellido_materno'] ?? ''));
     $lastnameFull = trim($lastname . ($lastname2 !== '' ? ' ' . $lastname2 : ''));
+
+    $slug = strtolower(trim((string) ($al['plantel_slug'] ?? $al['slug'] ?? '')));
+    if ($slug === '' && !empty($al['id_plantel']) && function_exists('cuenta_plantel_slug_desde')) {
+        global $pdo;
+        if (isset($pdo) && $pdo instanceof PDO) {
+            $slug = cuenta_plantel_slug_desde($pdo, (int) $al['id_plantel']);
+        }
+    }
+
     $email = strtolower(trim((string) ($al['email'] ?? '')));
     if ($email === '' && $numeroControl !== '') {
         if (function_exists('cuenta_email_alumno')) {
-            $email = cuenta_email_alumno($numeroControl);
+            $email = $slug !== ''
+                ? cuenta_email_alumno($numeroControl, $slug)
+                : cuenta_email_alumno($numeroControl);
         } else {
             $email = strtolower($numeroControl) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
         }
     }
-    $username = $numeroControl !== ''
-        ? moodle_username_from_numero_control($numeroControl)
-        : moodle_username_from_email($email, 'alumno');
+
+    if ($numeroControl !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login')) {
+        $username = cuenta_username_alumno_login($numeroControl, $slug);
+    } elseif ($numeroControl !== '') {
+        $username = moodle_username_from_numero_control($numeroControl);
+    } else {
+        $username = moodle_username_from_email($email, 'alumno');
+    }
     $password = moodle_password_inicial();
 
     return moodle_user_payload_normalize([
@@ -1370,13 +1386,17 @@ function moodle_user_ensure_alumno(PDO $pdo, int $idAlumno, int $idPlantel): arr
     moodle_alumno_ensure_schema($pdo);
 
     $st = $pdo->prepare(
-        'SELECT id_alumno, numero_control, nombres, apellido_paterno, apellido_materno, email, moodle_user_id
+        'SELECT id_alumno, id_plantel, numero_control, nombres, apellido_paterno, apellido_materno, email, moodle_user_id
          FROM alumnos WHERE id_alumno = ? AND id_plantel = ? LIMIT 1'
     );
     $st->execute([$idAlumno, $idPlantel]);
     $al = $st->fetch(PDO::FETCH_ASSOC);
     if (!$al) {
         return ['ok' => false, 'message' => 'Alumno no encontrado'];
+    }
+    $al['id_plantel'] = $idPlantel;
+    if (function_exists('cuenta_plantel_slug_desde')) {
+        $al['plantel_slug'] = cuenta_plantel_slug_desde($pdo, $idPlantel);
     }
 
     $idStored = moodle_user_id_from_alumno_row($al);

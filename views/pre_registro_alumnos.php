@@ -60,7 +60,21 @@ $apiComision = hay_asset_url('php/preregistro_asesor_api.php');
 
 <div class="prereg-wrap">
 
-  <div id="respuesta-prereg-lista" class="catalog-alert" style="display:none;"></div>
+  <?php
+    $okFlash = (string) ($_GET['ok'] ?? '') === '1';
+    $okMsg = trim((string) ($_GET['msg'] ?? ''));
+    if ($okMsg === '') {
+        $okMsg = !empty($_GET['dup'])
+            ? 'Pre-registro ya existía (se evitó un duplicado).'
+            : 'Pre-registro guardado con éxito.';
+    }
+  ?>
+  <div id="respuesta-prereg-lista" class="catalog-alert<?php echo $okFlash ? ' catalog-alert--ok' : ''; ?>"
+       style="<?php echo $okFlash ? 'display:block;' : 'display:none;'; ?>">
+    <?php if ($okFlash): ?>
+      <i class="fas fa-check-circle"></i> <?php echo htmlspecialchars($okMsg); ?>
+    <?php endif; ?>
+  </div>
 
 
 

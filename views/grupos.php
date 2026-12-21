@@ -51,6 +51,7 @@ $sql = "
   SELECT
     g.id_grupo,
     g.clave,
+    g.clave_anterior,
     g.fecha_inicio,
     g.codigo_horario,
     g.codigo_area,
@@ -93,6 +94,7 @@ try {
       SELECT
         g.id_grupo,
         g.clave,
+        g.clave_anterior,
         g.fecha_inicio,
         g.codigo_horario,
         g.codigo_area,
@@ -134,6 +136,7 @@ try {
           SELECT
             g.id_grupo,
             g.clave,
+            NULL AS clave_anterior,
             g.fecha_inicio,
             g.codigo_horario,
             g.id_fase_actual,
@@ -177,6 +180,11 @@ $puedeApertura = function_exists('grupo_apertura_puede_gestionar') && grupo_aper
 $puedeMoodle = function_exists('moodle_inscripcion_puede_gestionar') && moodle_inscripcion_puede_gestionar();
 $puedeDocentes = function_exists('grupo_docente_puede_gestionar') && grupo_docente_puede_gestionar();
 $puedeCredenciales = function_exists('credencial_puede_generar') && credencial_puede_generar();
+$puedeImprimirLista = function_exists('asistencia_lista_puede_imprimir')
+    ? asistencia_lista_puede_imprimir()
+    : (!function_exists('alumno_portal_es_alumno') || !alumno_portal_es_alumno());
+$puedeTelefonosLista = function_exists('asistencia_lista_puede_incluir_telefonos')
+    && asistencia_lista_puede_incluir_telefonos();
 
 // Avance/graduación automática: proceso pesado; se ejecuta vía API/cron, no en cada carga de la vista.
 
@@ -390,14 +398,19 @@ $hasta = min($offset + $perPage, $totalGrupos);
                   <i class="fas fa-calendar-day"></i>
                 </button>
               <?php endif; ?>
-              <button type="button" class="btn-icon-only btn-icon-only--muted btn-lista-asistencia-pdf"
+              <?php if ($puedeImprimirLista): ?>
+              <button type="button" class="btn-icon-only btn-icon-only--edit btn-lista-asistencia-pdf"
                 title="Imprimir lista de asistencia"
-                data-tip="Imprimir lista de asistencia (horizontal)"
+                data-tip="<?php echo $puedeTelefonosLista
+                    ? 'Imprimir lista de asistencia (puede incluir teléfonos)'
+                    : 'Imprimir lista de asistencia (sin teléfonos)'; ?>"
                 aria-label="Imprimir lista de asistencia"
                 data-id="<?php echo (int)$g['id_grupo']; ?>"
-                data-clave="<?php echo htmlspecialchars((string)$g['clave'], ENT_QUOTES, 'UTF-8'); ?>">
+                data-clave="<?php echo htmlspecialchars((string)$g['clave'], ENT_QUOTES, 'UTF-8'); ?>"
+                data-telefonos="<?php echo $puedeTelefonosLista ? '1' : '0'; ?>">
                 <i class="fas fa-print"></i>
               </button>
+              <?php endif; ?>
               <?php if ($puedeCredenciales && (int) ($g['total_alumnos'] ?? 0) > 0): ?>
                 <button type="button" class="btn-icon-only btn-icon-only--muted btn-credenciales-grupo-pdf"
                   title="Credenciales del grupo"
@@ -528,7 +541,11 @@ $hasta = min($offset + $perPage, $totalGrupos);
       const idGrupo = btn.dataset.id;
       if (!idGrupo) return;
       const clave = btn.dataset.clave || 'grupo';
-      const incluirTelefonos = window.confirm('¿Incluir números de teléfono de los alumnos en la lista de asistencia?');
+      const puedeTel = btn.dataset.telefonos === '1';
+      let incluirTelefonos = false;
+      if (puedeTel) {
+        incluirTelefonos = window.confirm('¿Incluir números de teléfono de los alumnos en la lista de asistencia?');
+      }
       const semanaActual = <?php echo (int) date('W'); ?>;
       const respuesta = window.prompt('¿A partir de qué número de semana debe iniciar la lista?', String(semanaActual));
       if (respuesta === null) return;

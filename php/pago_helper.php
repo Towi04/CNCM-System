@@ -1983,17 +1983,25 @@ function pago_ticket_accesos_inscripcion(PDO $pdo, int $idAlumno, int $idPlantel
         : (function_exists('usuario_password_default_moodle')
             ? usuario_password_default_moodle($numeroControl)
             : 'Cncm*1234');
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    $al['id_plantel'] = $idPlantel;
+    $al['plantel_slug'] = $slug;
     $correo = strtolower(trim((string) ($al['email'] ?? '')));
     if ($correo === '' && $numeroControl !== '') {
         $correo = function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($numeroControl)
+            ? cuenta_email_alumno($numeroControl, $slug !== '' ? $slug : null, $pdo)
             : strtolower($numeroControl) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
     }
     $dominio = function_exists('cuenta_dominio_email')
         ? cuenta_dominio_email()
         : (defined('GOOGLE_WORKSPACE_DOMAIN') ? (string) GOOGLE_WORKSPACE_DOMAIN : INSTITUTIONAL_EMAIL_DOMAIN);
-    $hayUser = trim((string) ($al['hay_username'] ?? '')) ?: $numeroControl;
-    $moodleUser = $numeroControl;
+    $loginEsperado = ($numeroControl !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login'))
+        ? cuenta_username_alumno_login($numeroControl, $slug)
+        : $numeroControl;
+    $hayUser = trim((string) ($al['hay_username'] ?? '')) ?: $loginEsperado;
+    $moodleUser = $loginEsperado;
     if (function_exists('moodle_user_payload_from_alumno')) {
         $payload = moodle_user_payload_from_alumno($al);
         $moodleUser = (string) ($payload['username'] ?? $moodleUser);
@@ -2623,8 +2631,26 @@ function alumno_inscribir_desde_preregistro(PDO $pdo, int $idPreregistro, bool $
         alumno_foto_asignar($pdo, $idAlumno, $fotoAlumno);
     }
 
+    $kidsModo = trim((string) ($pr['inscripcion_kids_modo'] ?? ''));
+    if ($kidsModo !== '' && function_exists('plantel_ensure_column')) {
+        plantel_ensure_column($pdo, 'alumnos', 'inscripcion_kids_modo', "VARCHAR(20) NOT NULL DEFAULT ''", 'fecha_baja_temporal');
+        $pdo->prepare('UPDATE alumnos SET inscripcion_kids_modo = ? WHERE id_alumno = ?')
+            ->execute([$kidsModo, $idAlumno]);
+    }
+
     if ($finalizar && !empty($pr['id_especialidad'])) {
         pago_crear_inscripcion($pdo, $idAlumno, (int) $pr['id_especialidad'], 'mensual', date('Y-m-d'), true);
+        // KIDS dual: también crea la inscripción de la otra materia infantil.
+        if ($kidsModo === 'dual' && function_exists('preregistro_ids_especialidad_kids')) {
+            $kidsIds = preregistro_ids_especialidad_kids($pdo);
+            $idPrimaria = (int) $pr['id_especialidad'];
+            foreach (['ingles', 'computacion'] as $kKey) {
+                $idEspK = (int) ($kidsIds[$kKey] ?? 0);
+                if ($idEspK > 0 && $idEspK !== $idPrimaria) {
+                    pago_crear_inscripcion($pdo, $idAlumno, $idEspK, 'mensual', date('Y-m-d'), true);
+                }
+            }
+        }
         preregistro_aplicar_apartado_a_alumno($pdo, $idPreregistro);
         pago_aplicar_reglas_combo($pdo, $idAlumno);
     }

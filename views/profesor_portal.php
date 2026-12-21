@@ -60,7 +60,7 @@ $dias = ['0' => 'Dom', '1' => 'Lun', '2' => 'Mar', '3' => 'Mié', '4' => 'Jue', 
                 : ($dia >= 0 ? ($dias[(string)$dia] ?? '') . ' · código ' . $h : 'Entre semana · ' . $h);
             ?>
               <tr>
-                <td><strong><?php echo htmlspecialchars($g['clave'] ?? ''); ?></strong></td>
+                <td><?php echo function_exists('grupo_clave_html') ? grupo_clave_html($g) : ('<strong>' . htmlspecialchars((string) ($g['clave'] ?? ''), ENT_QUOTES, 'UTF-8') . '</strong>'); ?></td>
                 <td><?php echo htmlspecialchars($g['esp_nombre'] ?? ''); ?></td>
                 <td>
                   <?php if (!empty($g['aula_label'])): ?>
