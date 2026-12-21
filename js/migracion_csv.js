@@ -843,8 +843,10 @@
 
   $('migcsv-provision')?.addEventListener('click', async () => {
     if (!confirm(
-      '¿Crear/actualizar cuentas externas de lo ya mapeado (alumnos y staff)?\n\n' +
-      'Alumnos: usuario HAY + Google Workspace + Moodle (NC como usuario).\n' +
+      '¿Crear/actualizar cuentas de lo ya mapeado (alumnos y staff)?\n\n' +
+      'Alumnos: login HAY + Google Workspace + Moodle\n' +
+      '(usuario/correo con letra de plantel: g/c/s/f + número de control).\n\n' +
+      'Prioriza alumnos sin cuenta HAY. Puede ejecutarlo varias veces (lotes).\n' +
       'Hágalo solo cuando haya revisado que los alumnos importados están correctos.'
     )) return;
     const fd = new FormData();
@@ -857,7 +859,7 @@
       const data = await r.json();
       let text = data.message || '';
       if (data.errores && data.errores.length) {
-        text += ' — ' + data.errores.slice(0, 2).join('; ');
+        text += ' — ' + data.errores.slice(0, 5).join('; ');
       }
       showMsg(text, data.status === 'ok');
       refreshEstado();
