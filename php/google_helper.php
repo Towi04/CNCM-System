@@ -442,6 +442,86 @@ function google_crear_usuario(array $datosUsuario): array
 }
 
 /**
+ * Renombra el correo principal en Google Workspace y conserva el anterior como alias.
+ *
+ * @return array{ok:bool,message:string,email?:string,email_anterior?:string,alias?:bool}
+ */
+function google_renombrar_usuario(string $emailActual, string $emailNuevo): array
+{
+    $emailActual = strtolower(trim($emailActual));
+    $emailNuevo = strtolower(trim($emailNuevo));
+    if ($emailActual === '' || $emailNuevo === '') {
+        return ['ok' => false, 'message' => 'Correo actual y nuevo son obligatorios'];
+    }
+    if ($emailActual === $emailNuevo) {
+        return [
+            'ok' => true,
+            'message' => 'El correo Google ya es el destino',
+            'email' => $emailNuevo,
+            'email_anterior' => $emailActual,
+            'alias' => false,
+        ];
+    }
+
+    $cfg = google_config_status();
+    if (!$cfg['ok']) {
+        return ['ok' => false, 'message' => $cfg['message']];
+    }
+
+    try {
+        $dir = google_directory_service(true);
+        if (!$dir) {
+            return ['ok' => false, 'message' => 'No se pudo inicializar el cliente de Google.'];
+        }
+
+        $existeNuevo = google_usuario_existe($emailNuevo);
+        if (!empty($existeNuevo['ok']) && !empty($existeNuevo['existe'])) {
+            return [
+                'ok' => false,
+                'message' => 'Ya existe una cuenta Google con ' . $emailNuevo,
+            ];
+        }
+
+        $user = new Google_Service_Directory_User();
+        $user->setPrimaryEmail($emailNuevo);
+        $updated = $dir->users->update($emailActual, $user);
+        $emailFinal = strtolower((string) ($updated->getPrimaryEmail() ?: $emailNuevo));
+
+        $aliasOk = false;
+        $aliasMsg = '';
+        try {
+            if (class_exists('Google_Service_Directory_Alias')) {
+                $alias = new Google_Service_Directory_Alias();
+                $alias->setAlias($emailActual);
+                $dir->users_aliases->insert($emailFinal, $alias);
+                $aliasOk = true;
+            }
+        } catch (Throwable $eAlias) {
+            $aliasMsg = $eAlias->getMessage();
+        }
+
+        $msg = 'Correo Google renombrado a ' . $emailFinal;
+        if ($aliasOk) {
+            $msg .= ' (alias conservado: ' . $emailActual . ')';
+        } elseif ($aliasMsg !== '') {
+            $msg .= ' (no se pudo crear alias: ' . $aliasMsg . ')';
+        }
+
+        return [
+            'ok' => true,
+            'message' => $msg,
+            'email' => $emailFinal,
+            'email_anterior' => $emailActual,
+            'alias' => $aliasOk,
+        ];
+    } catch (Google_Service_Exception $e) {
+        return ['ok' => false, 'message' => google_parse_api_error($e)];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'message' => 'Error general: ' . $e->getMessage()];
+    }
+}
+
+/**
  * Restablece contraseña de un usuario en Google Workspace.
  *
  * @return array{ok:bool,message:string,email?:string}
