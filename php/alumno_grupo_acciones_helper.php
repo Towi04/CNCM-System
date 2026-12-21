@@ -239,7 +239,7 @@ function alumno_bajas_automaticas_semana_actual(PDO $pdo, int $idPlantel): void
 function alumno_grupos_para_cambio(PDO $pdo, int $idAlumno, int $idGrupoActual, int $idPlantel): array
 {
     $idEsp = alumno_grupo_especialidad($pdo, $idGrupoActual);
-    $sql = 'SELECT g.id_grupo, g.clave, CONCAT(u.nombre, \' \', u.apellido) AS profesor
+    $sql = 'SELECT g.id_grupo, g.clave, g.clave_anterior, CONCAT(u.nombre, \' \', u.apellido) AS profesor
             FROM grupos g
             LEFT JOIN usuarios u ON u.id_usuario = g.id_profesor
             WHERE g.id_plantel = ? AND g.id_grupo != ?';

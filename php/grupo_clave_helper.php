@@ -647,11 +647,40 @@ function grupo_clave_generar(
 
 /**
  * Clave legado (migración) si existe y es distinta a la clave CNCM actual.
+ * Si falta clave_anterior, intenta el historial de cambios de clave.
  */
 function grupo_clave_legado_texto(array $grupo): string
 {
     $clave = trim((string) ($grupo['clave'] ?? ''));
     $legado = trim((string) ($grupo['clave_anterior'] ?? $grupo['clave_legado'] ?? ''));
+    if (($legado === '' || strcasecmp($legado, $clave) === 0) && !empty($grupo['id_grupo'])) {
+        global $pdo;
+        if (isset($pdo) && $pdo instanceof PDO) {
+            try {
+                if (function_exists('plantel_table_exists') && plantel_table_exists($pdo, 'grupo_clave_historial')) {
+                    $st = $pdo->prepare(
+                        'SELECT clave_anterior FROM grupo_clave_historial
+                         WHERE id_grupo = ? AND clave_anterior IS NOT NULL AND TRIM(clave_anterior) <> \'\'
+                         ORDER BY id ASC LIMIT 1'
+                    );
+                    $st->execute([(int) $grupo['id_grupo']]);
+                    $hist = trim((string) ($st->fetchColumn() ?: ''));
+                    if ($hist !== '' && strcasecmp($hist, $clave) !== 0) {
+                        $legado = $hist;
+                        // Rellena clave_anterior para próximas vistas.
+                        if (function_exists('plantel_column_exists') && plantel_column_exists($pdo, 'grupos', 'clave_anterior')) {
+                            $pdo->prepare(
+                                'UPDATE grupos SET clave_anterior = ?
+                                 WHERE id_grupo = ? AND (clave_anterior IS NULL OR clave_anterior = \'\')'
+                            )->execute([$hist, (int) $grupo['id_grupo']]);
+                        }
+                    }
+                }
+            } catch (Throwable $e) {
+                // ignore
+            }
+        }
+    }
     if ($legado === '' || strcasecmp($legado, $clave) === 0) {
         return '';
     }
