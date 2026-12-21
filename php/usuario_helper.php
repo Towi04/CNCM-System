@@ -160,8 +160,27 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
 
     $passPlain = usuario_password_default_moodle($username);
     $passHash = password_hash($passPlain, PASSWORD_BCRYPT);
-    $nombre = trim($al['nombres'] ?? '');
-    $apellido = trim(($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? ''));
+    $nombre = mb_substr(trim((string) ($al['nombres'] ?? '')), 0, 50);
+    $apellido = mb_substr(
+        trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? ''))),
+        0,
+        50
+    );
+    if ($nombre === '') {
+        $nombre = 'Alumno';
+    }
+    if ($apellido === '') {
+        $apellido = $nc !== '' ? $nc : 'CNCM';
+    }
+    // Producción: departamento es ENUM NOT NULL (ingles|computacion|administrativo|ventas|otro).
+    // '' rompe el INSERT en modo estricto y dejaba alumnos sin login HAY tras re-provisionar.
+    $depto = 'otro';
+    if (function_exists('rbac_departamento_para_rol')) {
+        $deptoCand = rbac_departamento_para_rol($pdo, 'alumno');
+        if (in_array($deptoCand, ['ingles', 'computacion', 'administrativo', 'ventas', 'otro'], true)) {
+            $depto = $deptoCand;
+        }
+    }
 
     try {
         $pdo->prepare(
@@ -175,13 +194,13 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
             $emailInst,
             $passHash,
             'alumno',
-            '',
+            $depto,
             $idPlantel,
             $idAlumno,
         ]);
     } catch (PDOException $e) {
         if (str_contains($e->getMessage(), 'idx_usuarios_email') || (int) $e->getCode() === 23000) {
-            $dup->execute([$username]);
+            $dup->execute([$username, strtolower($emailInst)]);
             $existente = $dup->fetch(PDO::FETCH_ASSOC);
             if ($existente) {
                 $idUsuario = (int) $existente['id_usuario'];

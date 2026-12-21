@@ -113,8 +113,10 @@ y las pone primero; use «Solo alertas» para filtrar. Teléfonos largos se trun
 
 **Importación en dos pasos:** por defecto Importar solo crea la ficha HAY + vínculo a grupo
 (sin Google Workspace ni Moodle). Cuando confirme que los alumnos están correctos, use
-«Re-provisionar mapeados» para crear usuario HAY + Google + Moodle (NC como usuario /
-correo institucional).
+«Re-provisionar mapeados» para crear login HAY + Google + Moodle (usuario/correo con
+letra de plantel + NC, p. ej. `g1234`). Prioriza alumnos sin `id_usuario`; puede
+repetirse en lotes. El INSERT de login HAY exige `departamento` ENUM válido; un
+valor vacío fallaba en producción y dejaba solo Moodle/Google.
 
 ### 05_pagos
 

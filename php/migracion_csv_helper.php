@@ -3875,7 +3875,8 @@ function migracion_csv_purgar_grupos_plantel(
 }
 
 /**
- * Provisión batch de correos/Moodle para alumnos y staff recién migrados.
+ * Provisión batch HAY + Google + Moodle para alumnos y staff recién migrados.
+ * Prioriza alumnos sin id_usuario (login HAY). No traga errores de creación HAY.
  *
  * @return array{ok:bool, message:string, alumnos_ok?:int, alumnos_fail?:int, staff_ok?:int, staff_fail?:int, errores?:list<string>}
  */
@@ -3884,12 +3885,23 @@ function migracion_csv_provisionar_cuentas(PDO $pdo, ?int $idPlantel = null, int
     if (!migracion_csv_puede()) {
         return ['ok' => false, 'message' => 'No autorizado'];
     }
+    if (!function_exists('usuario_crear_cuenta_alumno') && is_file(__DIR__ . '/usuario_helper.php')) {
+        require_once __DIR__ . '/usuario_helper.php';
+    }
+    if (!function_exists('cuenta_externa_preparar_alumno') && is_file(__DIR__ . '/cuenta_externa_helper.php')) {
+        require_once __DIR__ . '/cuenta_externa_helper.php';
+    }
+    if (function_exists('usuario_ensure_schema')) {
+        usuario_ensure_schema($pdo);
+    }
+
     $idPlantel = $idPlantel ?: (function_exists('plantel_id_activo') ? plantel_id_activo() : 0);
     $alOk = $alFail = $stOk = $stFail = 0;
     $errores = [];
+    $limite = max(1, min(500, $limite));
 
-    // Alumnos mapeados sin moodle_user_id
-    $sql = 'SELECT DISTINCT m.id_hay AS id_alumno, a.id_plantel
+    // Alumnos mapeados: primero los que aún no tienen login HAY.
+    $sql = 'SELECT DISTINCT m.id_hay AS id_alumno, a.id_plantel, a.id_usuario, a.numero_control, a.moodle_user_id
             FROM hay_migracion_csv_map m
             INNER JOIN alumnos a ON a.id_alumno = m.id_hay
             WHERE m.entidad = \'alumno\'';
@@ -3898,30 +3910,51 @@ function migracion_csv_provisionar_cuentas(PDO $pdo, ?int $idPlantel = null, int
         $sql .= ' AND a.id_plantel = ?';
         $params[] = $idPlantel;
     }
-    $sql .= ' ORDER BY m.id_hay ASC LIMIT ' . max(1, min(500, $limite));
+    $sql .= ' ORDER BY (CASE WHEN COALESCE(a.id_usuario, 0) = 0 THEN 0 ELSE 1 END) ASC, m.id_hay ASC'
+        . ' LIMIT ' . $limite;
     $st = $pdo->prepare($sql);
     $st->execute($params);
+
+    if (!function_exists('usuario_crear_cuenta_alumno')) {
+        return [
+            'ok' => false,
+            'message' => 'usuario_crear_cuenta_alumno no disponible; no se pueden crear logins HAY',
+            'alumnos_ok' => 0,
+            'alumnos_fail' => 0,
+            'staff_ok' => 0,
+            'staff_fail' => 0,
+            'errores' => ['Falta php/usuario_helper.php o no se cargó'],
+        ];
+    }
+
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $idAl = (int) $row['id_alumno'];
         $idp = (int) $row['id_plantel'];
-        if (!function_exists('cuenta_externa_preparar_alumno')) {
-            $errores[] = 'cuenta_externa_preparar_alumno no disponible';
-            break;
-        }
-        $res = cuenta_externa_preparar_alumno($pdo, $idAl, $idp);
-        if (!empty($res['ok'])) {
-            $alOk++;
-            // También asegurar fila usuarios alumno si existe helper
-            if (function_exists('usuario_crear_cuenta_alumno')) {
-                try {
-                    usuario_crear_cuenta_alumno($pdo, $idAl, $idp);
-                } catch (Throwable $e) {
-                    // no bloquear
-                }
+        $nc = trim((string) ($row['numero_control'] ?? ''));
+        $label = $nc !== '' ? ('NC ' . $nc) : ('#' . $idAl);
+
+        try {
+            // Una sola ruta: Google + Moodle + INSERT usuarios (login HAY) + vínculo id_usuario.
+            $res = usuario_crear_cuenta_alumno($pdo, $idAl, $idp);
+            $idU = (int) ($res['id_usuario'] ?? 0);
+            if ($idU <= 0) {
+                $chk = $pdo->prepare('SELECT id_usuario FROM alumnos WHERE id_alumno = ? LIMIT 1');
+                $chk->execute([$idAl]);
+                $idU = (int) ($chk->fetchColumn() ?: 0);
             }
-        } else {
+
+            if ((!empty($res['ok']) || !empty($res['vinculado'])) && $idU > 0) {
+                $alOk++;
+                if (isset($res['moodle_ok']) && empty($res['moodle_ok']) && !empty($res['moodle'])) {
+                    $errores[] = 'Alumno ' . $label . ': HAY OK; Moodle pendiente — ' . (string) $res['moodle'];
+                }
+            } else {
+                $alFail++;
+                $errores[] = 'Alumno ' . $label . ': ' . (string) ($res['message'] ?? 'no se creó login HAY');
+            }
+        } catch (Throwable $e) {
             $alFail++;
-            $errores[] = 'Alumno #' . $idAl . ': ' . ($res['message'] ?? 'error');
+            $errores[] = 'Alumno ' . $label . ': ' . $e->getMessage();
         }
     }
 
@@ -3960,17 +3993,17 @@ function migracion_csv_provisionar_cuentas(PDO $pdo, ?int $idPlantel = null, int
         }
     }
 
-    $msg = "Alumnos OK {$alOk} / fallos {$alFail}; Staff OK {$stOk} / fallos {$stFail}";
+    $msg = "Alumnos HAY/Google/Moodle OK {$alOk} / fallos {$alFail}; Staff OK {$stOk} / fallos {$stFail}";
     migracion_csv_log($pdo, 'provision', 'info', $msg);
 
     return [
-        'ok' => ($alOk + $stOk) > 0 || ($alFail + $stFail) === 0,
+        'ok' => $alFail === 0 && $stFail === 0 && (($alOk + $stOk) > 0 || ($alOk + $stOk + $alFail + $stFail) === 0),
         'message' => $msg,
         'alumnos_ok' => $alOk,
         'alumnos_fail' => $alFail,
         'staff_ok' => $stOk,
         'staff_fail' => $stFail,
-        'errores' => array_slice($errores, 0, 30),
+        'errores' => array_slice($errores, 0, 40),
     ];
 }
 
