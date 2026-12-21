@@ -1983,17 +1983,25 @@ function pago_ticket_accesos_inscripcion(PDO $pdo, int $idAlumno, int $idPlantel
         : (function_exists('usuario_password_default_moodle')
             ? usuario_password_default_moodle($numeroControl)
             : 'Cncm*1234');
+    $slug = function_exists('cuenta_plantel_slug_desde')
+        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
+        : '';
+    $al['id_plantel'] = $idPlantel;
+    $al['plantel_slug'] = $slug;
     $correo = strtolower(trim((string) ($al['email'] ?? '')));
     if ($correo === '' && $numeroControl !== '') {
         $correo = function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($numeroControl)
+            ? cuenta_email_alumno($numeroControl, $slug !== '' ? $slug : null, $pdo)
             : strtolower($numeroControl) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
     }
     $dominio = function_exists('cuenta_dominio_email')
         ? cuenta_dominio_email()
         : (defined('GOOGLE_WORKSPACE_DOMAIN') ? (string) GOOGLE_WORKSPACE_DOMAIN : INSTITUTIONAL_EMAIL_DOMAIN);
-    $hayUser = trim((string) ($al['hay_username'] ?? '')) ?: $numeroControl;
-    $moodleUser = $numeroControl;
+    $loginEsperado = ($numeroControl !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login'))
+        ? cuenta_username_alumno_login($numeroControl, $slug)
+        : $numeroControl;
+    $hayUser = trim((string) ($al['hay_username'] ?? '')) ?: $loginEsperado;
+    $moodleUser = $loginEsperado;
     if (function_exists('moodle_user_payload_from_alumno')) {
         $payload = moodle_user_payload_from_alumno($al);
         $moodleUser = (string) ($payload['username'] ?? $moodleUser);

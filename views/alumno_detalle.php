@@ -265,9 +265,11 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           <i class="fas fa-exchange-alt"></i> Solicitar cambio de plantel
         </button>
       <?php endif; ?>
-      <?php if (function_exists('usuario_puede_gestionar_alumnos') && usuario_puede_gestionar_alumnos() && !empty($a['id_usuario'])): ?>
+      <?php if (function_exists('usuario_puede_gestionar_alumnos') && usuario_puede_gestionar_alumnos() && !empty($a['id_usuario'])):
+        $passResetLbl = function_exists('cuenta_password_inicial') ? cuenta_password_inicial() : 'Cncm*1234';
+      ?>
         <button type="button" class="secondary" style="margin-top:8px; width:100%;" id="btn-reset-pass-alumno">
-          Restablecer contraseña portal (Cncm*<?php echo htmlspecialchars((string) $control); ?>)
+          Restablecer contraseña portal (<?php echo htmlspecialchars($passResetLbl); ?>)
         </button>
       <?php endif; ?>
       <button type="button" style="margin-top:8px; width:100%;" id="btn-inscribir-esp-alumno"
@@ -595,11 +597,14 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
         <?php if (!empty($a['motivo_baja_temporal'])): ?>
           <div class="full-width"><strong>Motivo baja temporal</strong><br><?php echo htmlspecialchars($a['motivo_baja_temporal']); ?></div>
         <?php endif; ?>
-        <?php if (!empty($a['id_usuario'])): ?>
+        <?php if (!empty($a['id_usuario'])):
+          $loginPortal = trim((string) (($uAlumnoSusp['username'] ?? '') ?: ($a['numero_control'] ?? '')));
+          $passPortal = function_exists('cuenta_password_inicial') ? cuenta_password_inicial() : 'Cncm*1234';
+        ?>
           <div class="full-width">
             <strong>Portal alumno</strong><br>
-            Usuario: <code><?php echo htmlspecialchars($a['numero_control'] ?? ''); ?></code>
-            · Contraseña: <code><?php echo 'Cncm*' . htmlspecialchars($a['numero_control'] ?? ''); ?></code>
+            Usuario: <code><?php echo htmlspecialchars($loginPortal); ?></code>
+            · Contraseña inicial: <code><?php echo htmlspecialchars($passPortal); ?></code>
           </div>
         <?php endif; ?>
       </div>
@@ -1473,7 +1478,7 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
     });
   });
   document.getElementById('btn-reset-pass-alumno')?.addEventListener('click', async () => {
-    const pass = 'Cncm*' + alumnoControl;
+    const pass = <?php echo json_encode(function_exists('cuenta_password_inicial') ? cuenta_password_inicial() : 'Cncm*1234', JSON_UNESCAPED_UNICODE); ?>;
     if (!confirm('¿Restablecer contraseña a ' + pass + '?')) return;
     const fd = new FormData();
     fd.append('id_alumno', idAlumno);
@@ -1581,7 +1586,7 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
     const g = est.google || {};
     const h = est.hay || {};
     const m = est.moodle || {};
-    const pass = est.password_inicial || ('Cncm*' + alumnoControl);
+    const pass = est.password_inicial || <?php echo json_encode(function_exists('cuenta_password_inicial') ? cuenta_password_inicial() : 'Cncm*1234', JSON_UNESCAPED_UNICODE); ?>;
     const puede = !!est.puede_gestionar;
     const btn = (label, servicio, tipo) => puede
       ? `<button type="button" class="secondary alumno-cuenta-btn" data-tipo="${tipo}" data-servicio="${servicio}" style="margin:4px 6px 4px 0;">${label}</button>`
