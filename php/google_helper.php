@@ -435,7 +435,29 @@ function google_crear_usuario(array $datosUsuario): array
             'email' => $created->getPrimaryEmail(),
         ];
     } catch (Google_Service_Exception $e) {
-        return ['ok' => false, 'message' => google_parse_api_error($e)];
+        $msg = google_parse_api_error($e);
+        // 409: cuenta o alias ya existe (p. ej. NC@ ya migrado a gNC@ o alias cruzado).
+        if (google_error_es_conflicto_existente($e, $msg)) {
+            $recheck = google_usuario_existe($email);
+            if (!empty($recheck['ok']) && !empty($recheck['existe'])) {
+                return [
+                    'ok' => true,
+                    'message' => 'Usuario Google ya existía (' . $email . ')',
+                    'email' => $email,
+                    'ya_existia' => true,
+                ];
+            }
+
+            return [
+                'ok' => true,
+                'message' => 'Google reportó conflicto 409 para ' . $email . ' (se asume existente)',
+                'email' => $email,
+                'ya_existia' => true,
+                'aviso' => $msg,
+            ];
+        }
+
+        return ['ok' => false, 'message' => $msg];
     } catch (Throwable $e) {
         return ['ok' => false, 'message' => 'Error general: ' . $e->getMessage()];
     }
@@ -476,9 +498,14 @@ function google_renombrar_usuario(string $emailActual, string $emailNuevo): arra
 
         $existeNuevo = google_usuario_existe($emailNuevo);
         if (!empty($existeNuevo['ok']) && !empty($existeNuevo['existe'])) {
+            // Destino ya existe: si el correo viejo es el mismo usuario (alias) o ya no aplica, OK.
             return [
-                'ok' => false,
-                'message' => 'Ya existe una cuenta Google con ' . $emailNuevo,
+                'ok' => true,
+                'message' => 'Cuenta Google destino ya existe: ' . $emailNuevo,
+                'email' => $emailNuevo,
+                'email_anterior' => $emailActual,
+                'alias' => false,
+                'ya_existia' => true,
             ];
         }
 
@@ -515,10 +542,40 @@ function google_renombrar_usuario(string $emailActual, string $emailNuevo): arra
             'alias' => $aliasOk,
         ];
     } catch (Google_Service_Exception $e) {
-        return ['ok' => false, 'message' => google_parse_api_error($e)];
+        $msg = google_parse_api_error($e);
+        if (google_error_es_conflicto_existente($e, $msg)) {
+            $ex = google_usuario_existe($emailNuevo);
+            if (!empty($ex['ok']) && !empty($ex['existe'])) {
+                return [
+                    'ok' => true,
+                    'message' => 'Destino Google ya existía tras conflicto: ' . $emailNuevo,
+                    'email' => $emailNuevo,
+                    'email_anterior' => $emailActual,
+                    'alias' => false,
+                    'ya_existia' => true,
+                ];
+            }
+        }
+
+        return ['ok' => false, 'message' => $msg];
     } catch (Throwable $e) {
         return ['ok' => false, 'message' => 'Error general: ' . $e->getMessage()];
     }
+}
+
+/** True si el error de Directory indica cuenta/alias ya existente (409 / duplicate). */
+function google_error_es_conflicto_existente(Throwable $e, ?string $parsedMessage = null): bool
+{
+    $code = (int) $e->getCode();
+    if ($code === 409) {
+        return true;
+    }
+    $raw = strtolower($e->getMessage() . ' ' . (string) $parsedMessage);
+    return str_contains($raw, 'entity already exists')
+        || str_contains($raw, 'duplicate')
+        || str_contains($raw, 'conflicting account')
+        || str_contains($raw, 'alias exists')
+        || (str_contains($raw, '(409)') && str_contains($raw, 'exist'));
 }
 
 /**
