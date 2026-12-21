@@ -21,10 +21,17 @@ if ($idGrupo <= 0 || !plantel_grupo_pertenece($pdo, $idGrupo, $idPlantel)) {
     exit;
 }
 
-if (function_exists('rbac_cap') && !(rbac_cap('menu_grupos') || rbac_cap('menu_asistencia') || rbac_cap('asistencia_lista_grupo'))) {
+$puedeImprimir = function_exists('asistencia_lista_puede_imprimir')
+    ? asistencia_lista_puede_imprimir()
+    : (function_exists('rbac_cap') && (rbac_cap('menu_grupos') || rbac_cap('menu_asistencia') || rbac_cap('asistencia_lista_grupo')));
+if (!$puedeImprimir) {
     http_response_code(403);
     echo 'No autorizado';
     exit;
+}
+// Profesores (y alumnos) nunca reciben teléfonos, aunque pidan ?telefonos=1
+if (function_exists('asistencia_lista_puede_incluir_telefonos') && !asistencia_lista_puede_incluir_telefonos()) {
+    $incluirTelefonos = false;
 }
 
 asistencia_ensure_schema($pdo);

@@ -1344,6 +1344,11 @@ function preregistro_evaluar_alertas_guardado(PDO $pdo, int $idPrereg, array $da
 {
     $idPlantel = (int) $data['id_plantel'];
     $idEsp = (int) ($data['id_especialidad'] ?? 0);
+    $edad = isset($data['edad']) ? (int) $data['edad'] : null;
+    if ($edad !== null && $edad < 0) {
+        $edad = null;
+    }
+    preregistro_actualizar_flag_edad($pdo, $idPrereg, $idPlantel, $idEsp > 0 ? $idEsp : null, $edad);
 
     if ($idEsp > 0) {
         $e = $pdo->prepare('SELECT nombre, inscripcion_abierta FROM especialidades WHERE id_especialidad = ? LIMIT 1');

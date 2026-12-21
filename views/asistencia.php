@@ -38,6 +38,11 @@ $aulas->execute([$idPlantel]);
 $listaAulas = $aulas->fetchAll(PDO::FETCH_COLUMN);
 
 $grupoSel = (int) ($_GET['grupo'] ?? 0);
+$puedeImprimirLista = function_exists('asistencia_lista_puede_imprimir')
+    ? asistencia_lista_puede_imprimir()
+    : true;
+$puedeTelefonosLista = function_exists('asistencia_lista_puede_incluir_telefonos')
+    && asistencia_lista_puede_incluir_telefonos();
 ?>
 <link rel="stylesheet" href="css/resultados.css">
 <link rel="stylesheet" href="css/asistencia.css">
@@ -139,15 +144,20 @@ $grupoSel = (int) ($_GET['grupo'] ?? 0);
                 · <?php echo substr($s['hora_inicio'], 0, 5); ?>–<?php echo substr($s['hora_fin'], 0, 5); ?>
               <?php endif; ?>
             </div>
+            <?php if ($puedeImprimirLista): ?>
             <button type="button"
               class="btn-lista-asistencia-pdf"
               style="margin-top:8px; font-size:0.85rem;"
-              title="Imprimir lista de asistencia"
+              title="<?php echo $puedeTelefonosLista
+                  ? 'Imprimir lista de asistencia'
+                  : 'Imprimir lista de asistencia (sin teléfonos)'; ?>"
               data-id="<?php echo (int)$s['id_grupo']; ?>"
               data-clave="<?php echo htmlspecialchars((string)$s['clave'], ENT_QUOTES, 'UTF-8'); ?>"
+              data-telefonos="<?php echo $puedeTelefonosLista ? '1' : '0'; ?>"
               onclick="event.stopPropagation();">
               <i class="fas fa-print"></i> Imprimir lista
             </button>
+            <?php endif; ?>
           </div>
           <div class="asist-contador">
             <div class="asist-contador__item">
@@ -245,7 +255,11 @@ $grupoSel = (int) ($_GET['grupo'] ?? 0);
       const idGrupo = btn.dataset.id;
       if (!idGrupo) return;
       const clave = btn.dataset.clave || 'grupo';
-      const incluirTelefonos = window.confirm('¿Incluir números de teléfono de los alumnos en la lista de asistencia?');
+      const puedeTel = btn.dataset.telefonos === '1';
+      let incluirTelefonos = false;
+      if (puedeTel) {
+        incluirTelefonos = window.confirm('¿Incluir números de teléfono de los alumnos en la lista de asistencia?');
+      }
       const semanaActual = <?php echo (int) date('W'); ?>;
       const respuesta = window.prompt('¿A partir de qué número de semana debe iniciar la lista?', String(semanaActual));
       if (respuesta === null) return;
