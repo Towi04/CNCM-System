@@ -257,9 +257,6 @@ function cuenta_digital_aplicar_login_plantel(
     if ($nc === '') {
         return ['ok' => false, 'message' => 'Sin número de control'];
     }
-    if (empty($al['id_usuario'])) {
-        return ['ok' => false, 'message' => 'El alumno no tiene cuenta HAY', 'skip' => true];
-    }
 
     $slug = function_exists('cuenta_plantel_slug_desde')
         ? cuenta_plantel_slug_desde($pdo, $idPlantel)
@@ -273,9 +270,14 @@ function cuenta_digital_aplicar_login_plantel(
         ? cuenta_email_alumno($nc, $slug)
         : ($usernameNuevo . '@' . (function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx'));
 
-    $usernameActual = trim((string) ($al['username'] ?? ''));
+    $sinHay = empty($al['id_usuario']);
+    $usernameActual = $sinHay
+        ? '(sin HAY)'
+        : trim((string) ($al['username'] ?? ''));
     $emailActual = strtolower(trim((string) (($al['hay_email'] ?? '') ?: ($al['alumno_email'] ?? ''))));
-    $yaOk = strcasecmp($usernameActual, $usernameNuevo) === 0
+    $idMoodle = (int) (($al['moodle_user_id'] ?? 0) ?: ($al['user_moodle_id'] ?? 0));
+    $yaOk = !$sinHay
+        && strcasecmp($usernameActual, $usernameNuevo) === 0
         && ($emailActual === '' || strcasecmp($emailActual, $emailNuevo) === 0);
 
     $plan = [
@@ -286,6 +288,8 @@ function cuenta_digital_aplicar_login_plantel(
         'username_a' => $usernameNuevo,
         'email_de' => $emailActual,
         'email_a' => $emailNuevo,
+        'moodle_user_id' => $idMoodle,
+        'crear_hay' => $sinHay,
         'ya_actualizado' => $yaOk,
     ];
 
@@ -299,43 +303,37 @@ function cuenta_digital_aplicar_login_plantel(
     }
 
     if ($dryRun) {
+        $msg = $sinHay
+            ? ('Dry-run: crearía HAY ' . $usernameNuevo . ' + renombraría Moodle/Google')
+            : ('Dry-run: se renombraría a ' . $usernameNuevo);
+
         return [
             'ok' => true,
-            'message' => 'Dry-run: se renombraría a ' . $usernameNuevo,
+            'message' => $msg,
             'dry_run' => true,
             'plan' => $plan,
         ];
     }
 
     $detalle = [];
-    $idUsuario = (int) $al['id_usuario'];
-    $idMoodle = (int) (($al['moodle_user_id'] ?? 0) ?: ($al['user_moodle_id'] ?? 0));
+    $dominio = function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx';
+    $ncToken = function_exists('cuenta_nc_sin_letra_login')
+        ? cuenta_nc_sin_letra_login($nc)
+        : preg_replace('/\D+/', '', $nc);
 
-    $uni = cuenta_digital_unificar_username($pdo, $idUsuario, $usernameNuevo, true, $idMoodle > 0 ? $idMoodle : null, true);
-    $detalle['hay_moodle'] = $uni;
-    if (empty($uni['ok'])) {
-        return [
-            'ok' => false,
-            'message' => (string) ($uni['message'] ?? 'Falló actualización HAY/Moodle'),
-            'plan' => $plan,
-            'detalle' => $detalle,
-        ];
-    }
-
-    // Google: renombrar si existe el correo viejo; si no, asegurar el nuevo.
+    // 1) Google: renombrar correo legacy (NC@) → letra+NC@ antes de crear HAY.
     $google = ['ok' => true, 'message' => 'Google omitido', 'omitido' => true];
     if (function_exists('google_enabled') && google_enabled()) {
         $emailViejoCandidates = array_values(array_unique(array_filter([
             $emailActual,
-            function_exists('cuenta_email_alumno') ? cuenta_email_alumno($nc) : '', // legacy sin letra
-            function_exists('cuenta_nc_sin_letra_login')
-                ? (cuenta_nc_sin_letra_login($nc) . '@' . cuenta_dominio_email())
-                : '',
+            function_exists('cuenta_email_alumno') ? cuenta_email_alumno($nc) : '',
+            $ncToken !== '' ? (strtolower($ncToken) . '@' . $dominio) : '',
+            strtolower($nc) . '@' . $dominio,
         ])));
         $renamed = false;
         foreach ($emailViejoCandidates as $emailViejo) {
-            $emailViejo = strtolower(trim($emailViejo));
-            if ($emailViejo === '' || $emailViejo === $emailNuevo) {
+            $emailViejo = strtolower(trim((string) $emailViejo));
+            if ($emailViejo === '' || $emailViejo === strtolower($emailNuevo)) {
                 continue;
             }
             if (!function_exists('google_usuario_existe')) {
@@ -364,22 +362,80 @@ function cuenta_digital_aplicar_login_plantel(
         }
     }
     $detalle['google'] = $google;
-
     $okGoogle = !empty($google['ok']) || !empty($google['omitido']);
     if (!$okGoogle) {
         return [
             'ok' => false,
-            'message' => 'HAY/Moodle OK pero Google falló: ' . ($google['message'] ?? ''),
+            'message' => 'Google falló: ' . ($google['message'] ?? ''),
             'plan' => $plan,
             'detalle' => $detalle,
-            'username' => $usernameNuevo,
-            'email' => $emailNuevo,
         ];
+    }
+
+    // 2) Sin HAY: renombrar Moodle por ID (no requiere viewdetails) y fijar email.
+    //    Con HAY: cuenta_digital_unificar_username sincroniza HAY+Moodle.
+    if ($sinHay) {
+        $moodle = ['ok' => true, 'message' => 'Moodle omitido', 'omitido' => true];
+        if ($idMoodle > 0 && function_exists('moodle_user_update_fields') && function_exists('moodle_enabled') && moodle_enabled()) {
+            $moodle = moodle_user_update_fields($idMoodle, [
+                'username' => $usernameNuevo,
+                'email' => $emailNuevo,
+            ]);
+        }
+        $detalle['moodle'] = $moodle;
+        if (empty($moodle['ok']) && empty($moodle['omitido'])) {
+            return [
+                'ok' => false,
+                'message' => 'Moodle falló: ' . ($moodle['message'] ?? ''),
+                'plan' => $plan,
+                'detalle' => $detalle,
+            ];
+        }
+
+        $pdo->prepare('UPDATE alumnos SET email = ? WHERE id_alumno = ?')->execute([$emailNuevo, $idAlumno]);
+
+        if (!function_exists('usuario_crear_cuenta_alumno')) {
+            return [
+                'ok' => false,
+                'message' => 'No se puede crear cuenta HAY (helper ausente)',
+                'plan' => $plan,
+                'detalle' => $detalle,
+            ];
+        }
+        $cre = usuario_crear_cuenta_alumno($pdo, $idAlumno, $idPlantel);
+        $detalle['hay_crear'] = $cre;
+        if (empty($cre['ok']) && empty($cre['vinculado'])) {
+            return [
+                'ok' => false,
+                'message' => 'HAY falló: ' . ($cre['message'] ?? 'no se pudo crear'),
+                'plan' => $plan,
+                'detalle' => $detalle,
+            ];
+        }
+    } else {
+        $idUsuario = (int) $al['id_usuario'];
+        $uni = cuenta_digital_unificar_username(
+            $pdo,
+            $idUsuario,
+            $usernameNuevo,
+            true,
+            $idMoodle > 0 ? $idMoodle : null,
+            true
+        );
+        $detalle['hay_moodle'] = $uni;
+        if (empty($uni['ok'])) {
+            return [
+                'ok' => false,
+                'message' => (string) ($uni['message'] ?? 'Falló actualización HAY/Moodle'),
+                'plan' => $plan,
+                'detalle' => $detalle,
+            ];
+        }
     }
 
     return [
         'ok' => true,
-        'message' => 'Login actualizado a ' . $usernameNuevo,
+        'message' => ($sinHay ? 'Cuenta creada/actualizada a ' : 'Login actualizado a ') . $usernameNuevo,
         'plan' => $plan,
         'detalle' => $detalle,
         'username' => $usernameNuevo,
@@ -403,10 +459,10 @@ function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int
     }
 
     $st = $pdo->prepare(
-        'SELECT a.id_alumno, a.numero_control, a.email AS alumno_email, a.id_usuario,
+        'SELECT a.id_alumno, a.numero_control, a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
                 u.username, u.email AS hay_email
          FROM alumnos a
-         INNER JOIN usuarios u ON u.id_usuario = a.id_usuario
+         LEFT JOIN usuarios u ON u.id_usuario = a.id_usuario
          WHERE a.id_plantel = ?
            AND a.numero_control IS NOT NULL AND TRIM(a.numero_control) <> \'\'
          ORDER BY a.id_alumno ASC'
@@ -415,19 +471,51 @@ function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int
     $out = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
         $nc = trim((string) ($row['numero_control'] ?? ''));
-        $user = strtolower(trim((string) ($row['username'] ?? '')));
         $esperado = strtolower(cuenta_username_alumno_login($nc, $slug));
-        if ($esperado === '' || $user === $esperado) {
+        if ($esperado === '') {
             continue;
         }
-        // Solo renombra cuentas que aún lucen como NC crudo (o email local = NC).
+
         $ncToken = function_exists('cuenta_nc_sin_letra_login')
-            ? cuenta_nc_sin_letra_login($nc)
-            : preg_replace('/\D+/', '', $nc);
-        $emailLocal = strtolower((string) explode('@', (string) ($row['hay_email'] ?? ''), 2)[0]);
-        if ($user !== strtolower($ncToken) && $user !== strtolower($nc) && $emailLocal !== strtolower($ncToken)) {
-            continue;
+            ? strtolower(cuenta_nc_sin_letra_login($nc))
+            : strtolower((string) preg_replace('/\D+/', '', $nc));
+        $user = strtolower(trim((string) ($row['username'] ?? '')));
+        $emailHay = strtolower(trim((string) ($row['hay_email'] ?? '')));
+        $emailAlum = strtolower(trim((string) ($row['alumno_email'] ?? '')));
+        $emailLocalHay = strtolower((string) explode('@', $emailHay, 2)[0]);
+        $emailLocalAlum = strtolower((string) explode('@', $emailAlum, 2)[0]);
+        $idMoodle = (int) ($row['moodle_user_id'] ?? 0);
+        $sinHay = empty($row['id_usuario']);
+
+        if (!$sinHay && $user === $esperado) {
+            // Ya tiene HAY con prefijo; solo incluir si el email institucional sigue legacy.
+            if ($emailLocalHay === $esperado || ($emailLocalHay === '' && $emailLocalAlum === $esperado)) {
+                continue;
+            }
+            if ($emailLocalHay !== $ncToken && $emailLocalAlum !== $ncToken) {
+                continue;
+            }
         }
+
+        if ($sinHay) {
+            // Sin cuenta HAY: candidatos con Moodle ligado o email institucional = NC / letra+NC.
+            $emailLegacy = ($emailLocalAlum === $ncToken || $emailLocalAlum === strtolower($nc));
+            $emailPrefijo = ($emailLocalAlum === $esperado);
+            if ($idMoodle <= 0 && !$emailLegacy && !$emailPrefijo) {
+                continue;
+            }
+        } else {
+            // Con HAY: solo si username o email local aún lucen como NC crudo.
+            if (
+                $user !== $ncToken
+                && $user !== strtolower($nc)
+                && $emailLocalHay !== $ncToken
+                && $emailLocalAlum !== $ncToken
+            ) {
+                continue;
+            }
+        }
+
         $out[] = $row;
         if ($limit > 0 && count($out) >= $limit) {
             break;
