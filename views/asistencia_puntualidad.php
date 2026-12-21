@@ -33,6 +33,11 @@ $codigoClass = [
       <button type="button" class="primary" id="btn-punt-filtrar">Actualizar</button>
     </div>
     <div>
+      <button type="button" class="secondary" id="btn-punt-csv" title="Descargar CSV del registro">
+        <i class="fas fa-file-csv"></i> Descargar CSV
+      </button>
+    </div>
+    <div>
       <button type="button" onclick="cargarSeccion('asistencia')">Asistencias</button>
     </div>
   </div>
@@ -74,8 +79,49 @@ $codigoClass = [
 </div>
 
 <script>
-document.getElementById('btn-punt-filtrar')?.addEventListener('click', () => {
-  const f = document.getElementById('punt-fecha').value;
-  cargarSeccion('asistencia_puntualidad', new URLSearchParams({ fecha: f }));
-});
+(function () {
+  document.getElementById('btn-punt-filtrar')?.addEventListener('click', () => {
+    const f = document.getElementById('punt-fecha').value;
+    cargarSeccion('asistencia_puntualidad', new URLSearchParams({ fecha: f }));
+  });
+
+  document.getElementById('btn-punt-csv')?.addEventListener('click', () => {
+    const hoy = document.getElementById('punt-fecha')?.value || new Date().toISOString().slice(0, 10);
+    const modoRaw = window.prompt(
+      '¿Qué desea incluir en el CSV?\n\n1 = Solo horario de entrada\n2 = Solo horario de salida\n3 = Entrada y salida (ambas)',
+      '3'
+    );
+    if (modoRaw === null) return;
+    const m = String(modoRaw).trim().toLowerCase();
+    let modo = 'ambas';
+    if (m === '1' || m === 'entrada' || m.indexOf('entr') === 0) modo = 'entrada';
+    else if (m === '2' || m === 'salida' || m.indexOf('sal') === 0) modo = 'salida';
+    else if (m === '3' || m === 'ambas' || m.indexOf('amb') === 0) modo = 'ambas';
+    else {
+      alert('Opción no válida. Use 1, 2 o 3.');
+      return;
+    }
+
+    const desdeDef = hoy.slice(0, 8) + '01';
+    const desde = window.prompt('Fecha inicial (AAAA-MM-DD):', desdeDef);
+    if (desde === null) return;
+    const hasta = window.prompt('Fecha final (AAAA-MM-DD):', hoy);
+    if (hasta === null) return;
+
+    const reFecha = /^\d{4}-\d{2}-\d{2}$/;
+    if (!reFecha.test(String(desde).trim()) || !reFecha.test(String(hasta).trim())) {
+      alert('Fechas inválidas. Use el formato AAAA-MM-DD.');
+      return;
+    }
+
+    const url = new URL(
+      <?php echo json_encode(hay_asset_url('php/asistencia_puntualidad_csv.php'), JSON_UNESCAPED_UNICODE); ?>,
+      window.location.href
+    );
+    url.searchParams.set('desde', String(desde).trim());
+    url.searchParams.set('hasta', String(hasta).trim());
+    url.searchParams.set('modo', modo);
+    window.open(url.toString(), '_blank', 'noopener');
+  });
+})();
 </script>
