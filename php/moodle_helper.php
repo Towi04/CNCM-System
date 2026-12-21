@@ -337,18 +337,18 @@ function moodle_user_payload_from_alumno(array $al): array
     }
 
     $email = strtolower(trim((string) ($al['email'] ?? '')));
+    global $pdo;
+    $pdoMoodle = (isset($pdo) && $pdo instanceof PDO) ? $pdo : null;
     if ($email === '' && $numeroControl !== '') {
         if (function_exists('cuenta_email_alumno')) {
-            $email = $slug !== ''
-                ? cuenta_email_alumno($numeroControl, $slug)
-                : cuenta_email_alumno($numeroControl);
+            $email = cuenta_email_alumno($numeroControl, $slug !== '' ? $slug : null, $pdoMoodle, $al);
         } else {
             $email = strtolower($numeroControl) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
         }
     }
 
-    if ($numeroControl !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login')) {
-        $username = cuenta_username_alumno_login($numeroControl, $slug);
+    if ($numeroControl !== '' && function_exists('cuenta_username_alumno_login')) {
+        $username = cuenta_username_alumno_login($numeroControl, $slug, $al, $pdoMoodle);
     } elseif ($numeroControl !== '') {
         $username = moodle_username_from_numero_control($numeroControl);
     } else {

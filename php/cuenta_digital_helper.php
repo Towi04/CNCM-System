@@ -226,8 +226,8 @@ function cuenta_digital_unificar_username(
 }
 
 /**
- * Aplica login con letra de plantel a HAY + Moodle + Google para un alumno.
- * No modifica numero_control.
+ * Aplica login apellido+NC a HAY + Moodle + Google para un alumno.
+ * No modifica numero_control. Migra también legacy NC / letra+NC (g1234).
  *
  * @return array<string, mixed>
  */
@@ -240,7 +240,8 @@ function cuenta_digital_aplicar_login_plantel(
     cuenta_digital_ensure_schema($pdo);
 
     $st = $pdo->prepare(
-        'SELECT a.id_alumno, a.id_plantel, a.numero_control, a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
+        'SELECT a.id_alumno, a.id_plantel, a.numero_control, a.nombres, a.apellido_paterno, a.apellido_materno,
+                a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
                 u.username, u.email AS hay_email, u.moodle_user_id AS user_moodle_id
          FROM alumnos a
          LEFT JOIN usuarios u ON u.id_usuario = a.id_usuario
@@ -257,18 +258,20 @@ function cuenta_digital_aplicar_login_plantel(
     if ($nc === '') {
         return ['ok' => false, 'message' => 'Sin número de control'];
     }
+    if (!function_exists('cuenta_username_alumno_login')) {
+        return ['ok' => false, 'message' => 'Helper de login alumno no disponible'];
+    }
 
     $slug = function_exists('cuenta_plantel_slug_desde')
         ? cuenta_plantel_slug_desde($pdo, $idPlantel)
         : '';
-    if ($slug === '' || !function_exists('cuenta_username_alumno_login')) {
-        return ['ok' => false, 'message' => 'Plantel sin letra de login configurada'];
-    }
-
-    $usernameNuevo = cuenta_username_alumno_login($nc, $slug);
+    $usernameNuevo = cuenta_username_alumno_login($nc, $slug, $al, $pdo);
     $emailNuevo = function_exists('cuenta_email_alumno')
-        ? cuenta_email_alumno($nc, $slug)
+        ? cuenta_email_alumno($nc, null, $pdo, $al)
         : ($usernameNuevo . '@' . (function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx'));
+    if ($usernameNuevo === '') {
+        return ['ok' => false, 'message' => 'No se pudo calcular username (falta apellido o NC)'];
+    }
 
     $sinHay = empty($al['id_usuario']);
     $usernameActual = $sinHay
@@ -296,7 +299,7 @@ function cuenta_digital_aplicar_login_plantel(
     if ($yaOk) {
         return [
             'ok' => true,
-            'message' => 'Ya tiene login con prefijo de plantel',
+            'message' => 'Ya tiene login apellido+NC',
             'skip' => true,
             'plan' => $plan,
         ];
@@ -316,20 +319,13 @@ function cuenta_digital_aplicar_login_plantel(
     }
 
     $detalle = [];
-    $dominio = function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx';
-    $ncToken = function_exists('cuenta_nc_sin_letra_login')
-        ? cuenta_nc_sin_letra_login($nc)
-        : preg_replace('/\D+/', '', $nc);
 
-    // 1) Google: renombrar correo legacy (NC@) → letra+NC@ antes de crear HAY.
+    // 1) Google: renombrar legacy (NC@, gNC@, …) → apellido+nc@.
     $google = ['ok' => true, 'message' => 'Google omitido', 'omitido' => true];
     if (function_exists('google_enabled') && google_enabled()) {
-        $emailViejoCandidates = array_values(array_unique(array_filter([
-            $emailActual,
-            function_exists('cuenta_email_alumno') ? cuenta_email_alumno($nc) : '',
-            $ncToken !== '' ? (strtolower($ncToken) . '@' . $dominio) : '',
-            strtolower($nc) . '@' . $dominio,
-        ])));
+        $emailViejoCandidates = function_exists('cuenta_emails_legacy_alumno')
+            ? cuenta_emails_legacy_alumno($al, $emailActual)
+            : array_values(array_unique(array_filter([$emailActual])));
         $destinoOk = false;
         if (function_exists('google_usuario_existe')) {
             $exDest = google_usuario_existe($emailNuevo);
@@ -360,15 +356,11 @@ function cuenta_digital_aplicar_login_plantel(
                     $renamed = true;
                     break;
                 }
-                // Seguir con otros candidatos legacy; no cortar en el primer fallo.
             }
             if (!$renamed && function_exists('cuenta_google_asegurar')) {
-                $stN = $pdo->prepare('SELECT nombres, apellido_paterno, apellido_materno FROM alumnos WHERE id_alumno = ? LIMIT 1');
-                $stN->execute([$idAlumno]);
-                $nom = $stN->fetch(PDO::FETCH_ASSOC) ?: [];
                 $google = cuenta_google_asegurar(
-                    trim((string) ($nom['nombres'] ?? '')),
-                    trim((string) (($nom['apellido_paterno'] ?? '') . ' ' . ($nom['apellido_materno'] ?? ''))),
+                    trim((string) ($al['nombres'] ?? '')),
+                    trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? ''))),
                     $emailNuevo,
                     false
                 );
@@ -458,22 +450,19 @@ function cuenta_digital_aplicar_login_plantel(
 }
 
 /**
- * Candidatos a renombrar en un plantel (username = NC sin letra).
+ * Candidatos a login apellido+NC (incluye legacy NC crudo y letra+NC g/c/s/f).
  *
  * @return list<array<string,mixed>>
  */
 function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int $limit = 0): array
 {
-    $slug = function_exists('cuenta_plantel_slug_desde')
-        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
-        : '';
-    $letra = function_exists('cuenta_letra_plantel') ? cuenta_letra_plantel($slug) : '';
-    if ($letra === '' || !function_exists('cuenta_username_alumno_login')) {
+    if (!function_exists('cuenta_username_alumno_login')) {
         return [];
     }
 
     $st = $pdo->prepare(
-        'SELECT a.id_alumno, a.numero_control, a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
+        'SELECT a.id_alumno, a.numero_control, a.nombres, a.apellido_paterno, a.apellido_materno,
+                a.email AS alumno_email, a.id_usuario, a.moodle_user_id,
                 u.username, u.email AS hay_email
          FROM alumnos a
          LEFT JOIN usuarios u ON u.id_usuario = a.id_usuario
@@ -485,14 +474,15 @@ function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int
     $out = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
         $nc = trim((string) ($row['numero_control'] ?? ''));
-        $esperado = strtolower(cuenta_username_alumno_login($nc, $slug));
+        if (cuenta_normalizar_token((string) ($row['apellido_paterno'] ?? '')) === '') {
+            continue; // sin apellido paterno no se arma el login nuevo
+        }
+        $esperado = strtolower(cuenta_username_alumno_login($nc, '', $row, $pdo));
         if ($esperado === '') {
             continue;
         }
 
-        $ncToken = function_exists('cuenta_nc_sin_letra_login')
-            ? strtolower(cuenta_nc_sin_letra_login($nc))
-            : strtolower((string) preg_replace('/\D+/', '', $nc));
+        $ncToken = strtolower(cuenta_nc_sin_letra_login($nc));
         $user = strtolower(trim((string) ($row['username'] ?? '')));
         $emailHay = strtolower(trim((string) ($row['hay_email'] ?? '')));
         $emailAlum = strtolower(trim((string) ($row['alumno_email'] ?? '')));
@@ -501,31 +491,35 @@ function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int
         $idMoodle = (int) ($row['moodle_user_id'] ?? 0);
         $sinHay = empty($row['id_usuario']);
 
-        if (!$sinHay && $user === $esperado) {
-            // Ya tiene HAY con prefijo; solo incluir si el email institucional sigue legacy.
-            if ($emailLocalHay === $esperado || ($emailLocalHay === '' && $emailLocalAlum === $esperado)) {
-                continue;
-            }
-            if ($emailLocalHay !== $ncToken && $emailLocalAlum !== $ncToken) {
-                continue;
-            }
+        if (!$sinHay && $user === $esperado && ($emailLocalHay === $esperado || $emailLocalHay === '')) {
+            continue;
         }
 
         if ($sinHay) {
-            // Sin cuenta HAY: candidatos con Moodle ligado o email institucional = NC / letra+NC.
-            $emailLegacy = ($emailLocalAlum === $ncToken || $emailLocalAlum === strtolower($nc));
-            $emailPrefijo = ($emailLocalAlum === $esperado);
-            if ($idMoodle <= 0 && !$emailLegacy && !$emailPrefijo) {
+            $letraLegacy = function_exists('cuenta_es_login_letra_plantel')
+                && ($emailLocalAlum !== '' && cuenta_es_login_letra_plantel($emailLocalAlum, $nc));
+            $emailLegacy = ($emailLocalAlum === $ncToken || $emailLocalAlum === strtolower($nc) || $letraLegacy);
+            if ($idMoodle <= 0 && !$emailLegacy && $emailLocalAlum !== $esperado) {
                 continue;
             }
         } else {
-            // Con HAY: solo si username o email local aún lucen como NC crudo.
-            if (
-                $user !== $ncToken
-                && $user !== strtolower($nc)
-                && $emailLocalHay !== $ncToken
-                && $emailLocalAlum !== $ncToken
-            ) {
+            $esLetra = function_exists('cuenta_es_login_letra_plantel')
+                && cuenta_es_login_letra_plantel($user, $nc);
+            $esNcCrudo = ($user === $ncToken || $user === strtolower($nc));
+            $emailLegacy = (
+                $emailLocalHay === $ncToken
+                || $emailLocalAlum === $ncToken
+                || (function_exists('cuenta_es_login_letra_plantel')
+                    && (cuenta_es_login_letra_plantel($emailLocalHay, $nc)
+                        || cuenta_es_login_letra_plantel($emailLocalAlum, $nc)))
+            );
+            if (!$esLetra && !$esNcCrudo && !$emailLegacy && $user !== '' && $user !== $esperado) {
+                // Username raro distinto del esperado: migrar si termina en NC o es letra+NC.
+                if (!str_ends_with($user, $ncToken) && !$esLetra) {
+                    continue;
+                }
+            }
+            if ($user === $esperado && !$emailLegacy) {
                 continue;
             }
         }
@@ -540,7 +534,7 @@ function cuenta_digital_candidatos_prefijo_plantel(PDO $pdo, int $idPlantel, int
 }
 
 /**
- * Bulk dry-run o aplicación de prefijo de plantel.
+ * Bulk dry-run o aplicación de login apellido+NC.
  *
  * @return array<string, mixed>
  */

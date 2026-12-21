@@ -72,8 +72,8 @@ function cuenta_normalizar_token(string $texto): string
 }
 
 /**
- * Letra de login por plantel (solo cuentas; no cambia numero_control).
- * g=guerrero, c=celaya, s=salamanca, f=fuentes.
+ * Letra legacy de login por plantel (g/c/s/f). Solo para detectar cuentas viejas.
+ * El esquema actual es apellido_paterno + NC (ver cuenta_username_alumno_login).
  */
 function cuenta_letra_plantel(string $slug): string
 {
@@ -99,7 +99,10 @@ function cuenta_letras_plantel_mapa(): array
     ];
 }
 
-/** Quita letra de plantel al inicio si el resto es numérico (g1234 → 1234). */
+/**
+ * Token de número de control para login (sin letra de plantel legacy).
+ * g1234 / 1234 → 1234.
+ */
 function cuenta_nc_sin_letra_login(string $numeroControl): string
 {
     $t = cuenta_normalizar_token($numeroControl);
@@ -111,6 +114,29 @@ function cuenta_nc_sin_letra_login(string $numeroControl): string
     }
 
     return $t;
+}
+
+/** True si el username luce como esquema legacy letra+NC (g1234). */
+function cuenta_es_login_letra_plantel(string $username, string $numeroControl = ''): bool
+{
+    $u = strtolower(trim($username));
+    if ($u === '') {
+        return false;
+    }
+    if (preg_match('/^[gcsf]\d+$/', $u)) {
+        return true;
+    }
+    $nc = cuenta_nc_sin_letra_login($numeroControl);
+    if ($nc === '') {
+        return false;
+    }
+    foreach (['g', 'c', 's', 'f'] as $letra) {
+        if ($u === $letra . $nc) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function cuenta_plantel_slug_desde(PDO $pdo, int|string|null $idOrSlug): string
@@ -130,48 +156,181 @@ function cuenta_plantel_slug_desde(PDO $pdo, int|string|null $idOrSlug): string
 }
 
 /**
- * Username de login del alumno: {letra}{numero_control} (ej. g1234).
- * Idempotente si ya trae la letra correcta.
+ * ¿Username o email institucional ya usados por otro usuario/alumno?
  */
-function cuenta_username_alumno_login(string $numeroControl, string $plantelSlug): string
-{
-    $letra = cuenta_letra_plantel($plantelSlug);
-    $nc = cuenta_nc_sin_letra_login($numeroControl);
-    if ($nc === '') {
-        return '';
+function cuenta_login_ocupado(
+    PDO $pdo,
+    string $username,
+    ?int $exceptIdUsuario = null,
+    ?int $exceptIdAlumno = null
+): bool {
+    $username = strtolower(trim($username));
+    if ($username === '') {
+        return false;
     }
-    if ($letra === '') {
-        return $nc;
+    $email = $username . '@' . cuenta_dominio_email();
+
+    $sqlU = 'SELECT id_usuario FROM usuarios
+             WHERE (LOWER(username) = ? OR LOWER(email) = ?)';
+    $paramsU = [$username, $email];
+    if ($exceptIdUsuario !== null && $exceptIdUsuario > 0) {
+        $sqlU .= ' AND id_usuario <> ?';
+        $paramsU[] = $exceptIdUsuario;
+    }
+    $sqlU .= ' LIMIT 1';
+    $st = $pdo->prepare($sqlU);
+    $st->execute($paramsU);
+    if ($st->fetchColumn()) {
+        return true;
     }
 
-    return $letra . $nc;
+    $sqlA = 'SELECT id_alumno FROM alumnos WHERE LOWER(email) = ?';
+    $paramsA = [$email];
+    if ($exceptIdAlumno !== null && $exceptIdAlumno > 0) {
+        $sqlA .= ' AND id_alumno <> ?';
+        $paramsA[] = $exceptIdAlumno;
+    }
+    $sqlA .= ' LIMIT 1';
+    $stA = $pdo->prepare($sqlA);
+    $stA->execute($paramsA);
+
+    return (bool) $stA->fetchColumn();
 }
 
 /**
- * Correo institucional del alumno: {letra}{nc}@dominio.
- * $plantelSlugOrId puede ser slug, id_plantel o null (sin letra, legacy).
+ * Username alumno: {apellido_paterno}{nc} (ej. tovar1234).
+ * Si choca, {apellido_paterno}{1ª letra materno}{nc} (tovars1234).
+ * $plantelSlug se ignora (compat); pase $alumno y $pdo para colisiones.
+ *
+ * @param array<string,mixed>|null $alumno fila con apellido_paterno/materno/numero_control/id_*
  */
-function cuenta_email_alumno(string $numeroControl, string|int|null $plantelSlugOrId = null, ?PDO $pdo = null): string
-{
-    $slug = '';
-    if ($plantelSlugOrId !== null && $plantelSlugOrId !== '') {
-        if (is_string($plantelSlugOrId) && !is_numeric($plantelSlugOrId)) {
-            $slug = strtolower(trim($plantelSlugOrId));
-        } elseif ($pdo instanceof PDO) {
-            $slug = cuenta_plantel_slug_desde($pdo, $plantelSlugOrId);
+function cuenta_username_alumno_login(
+    string $numeroControl,
+    string $plantelSlug = '',
+    ?array $alumno = null,
+    ?PDO $pdo = null
+): string {
+    unset($plantelSlug); // compat firma anterior (letra de plantel)
+    $nc = cuenta_nc_sin_letra_login(
+        $numeroControl !== ''
+            ? $numeroControl
+            : (string) ($alumno['numero_control'] ?? '')
+    );
+    if ($nc === '') {
+        return '';
+    }
+
+    $apPat = cuenta_normalizar_token((string) ($alumno['apellido_paterno'] ?? $alumno['apellido'] ?? ''));
+    $apMat = cuenta_normalizar_token((string) ($alumno['apellido_materno'] ?? ''));
+
+    // Sin apellido: fallback al NC (migración incompleta); evita username vacío.
+    if ($apPat === '') {
+        return $nc;
+    }
+
+    // usuarios.username VARCHAR(50): dejar margen para letra materno + NC.
+    $maxAp = max(3, 48 - strlen($nc));
+    if (strlen($apPat) > $maxAp) {
+        $apPat = substr($apPat, 0, $maxAp);
+    }
+
+    $base = $apPat . $nc;
+    $exceptU = isset($alumno['id_usuario']) ? (int) $alumno['id_usuario'] : null;
+    $exceptA = isset($alumno['id_alumno']) ? (int) $alumno['id_alumno'] : null;
+    if ($exceptU !== null && $exceptU <= 0) {
+        $exceptU = null;
+    }
+    if ($exceptA !== null && $exceptA <= 0) {
+        $exceptA = null;
+    }
+
+    if (!($pdo instanceof PDO) || !cuenta_login_ocupado($pdo, $base, $exceptU, $exceptA)) {
+        return $base;
+    }
+
+    $letraMat = $apMat !== '' ? substr($apMat, 0, 1) : 'x';
+    $conMat = $apPat . $letraMat . $nc;
+    if (strlen($conMat) > 50) {
+        $apShort = substr($apPat, 0, max(3, 49 - strlen($nc) - 1));
+        $conMat = $apShort . $letraMat . $nc;
+    }
+    if (!cuenta_login_ocupado($pdo, $conMat, $exceptU, $exceptA)) {
+        return $conMat;
+    }
+
+    // Colisión rara tras materno: sufijo numérico.
+    for ($i = 2; $i <= 99; $i++) {
+        $cand = $apPat . $letraMat . $i . $nc;
+        if (strlen($cand) > 50) {
+            $apShort = substr($apPat, 0, max(3, 48 - strlen((string) $i) - strlen($nc) - 1));
+            $cand = $apShort . $letraMat . $i . $nc;
+        }
+        if (!cuenta_login_ocupado($pdo, $cand, $exceptU, $exceptA)) {
+            return $cand;
         }
     }
-    $local = $slug !== ''
-        ? cuenta_username_alumno_login($numeroControl, $slug)
-        : cuenta_nc_sin_letra_login($numeroControl);
+
+    return $conMat;
+}
+
+/**
+ * Correo institucional del alumno: {username}@dominio (apellido+nc).
+ * $plantelSlugOrId se ignora para el local-part (compat); use $alumno + $pdo.
+ *
+ * @param array<string,mixed>|null $alumno
+ */
+function cuenta_email_alumno(
+    string $numeroControl,
+    string|int|null $plantelSlugOrId = null,
+    ?PDO $pdo = null,
+    ?array $alumno = null
+): string {
+    unset($plantelSlugOrId);
+    if ($alumno === null) {
+        $alumno = ['numero_control' => $numeroControl];
+    } elseif ($numeroControl !== '' && empty($alumno['numero_control'])) {
+        $alumno['numero_control'] = $numeroControl;
+    }
+    $local = cuenta_username_alumno_login($numeroControl, '', $alumno, $pdo);
     if ($local === '') {
-        $local = cuenta_normalizar_token($numeroControl);
+        $local = cuenta_nc_sin_letra_login($numeroControl);
     }
     if ($local === '') {
         return '';
     }
 
     return $local . '@' . cuenta_dominio_email();
+}
+
+/**
+ * Correos legacy a intentar renombrar en Google (NC@, gNC@, email actual).
+ *
+ * @param array<string,mixed> $alumno
+ * @return list<string>
+ */
+function cuenta_emails_legacy_alumno(array $alumno, string $emailActual = ''): array
+{
+    $nc = trim((string) ($alumno['numero_control'] ?? ''));
+    $ncToken = cuenta_nc_sin_letra_login($nc);
+    $dominio = cuenta_dominio_email();
+    $out = [];
+    foreach ([$emailActual, (string) ($alumno['email'] ?? '')] as $e) {
+        $e = strtolower(trim($e));
+        if ($e !== '') {
+            $out[] = $e;
+        }
+    }
+    if ($ncToken !== '') {
+        $out[] = $ncToken . '@' . $dominio;
+        foreach (['g', 'c', 's', 'f'] as $letra) {
+            $out[] = $letra . $ncToken . '@' . $dominio;
+        }
+    }
+    if ($nc !== '' && strtolower($nc) !== $ncToken) {
+        $out[] = strtolower($nc) . '@' . $dominio;
+    }
+
+    return array_values(array_unique(array_filter($out)));
 }
 
 /**
@@ -337,22 +496,13 @@ function cuenta_externa_preparar_alumno(PDO $pdo, int $idAlumno, int $idPlantel)
         return ['ok' => false, 'message' => 'El alumno no tiene número de control'];
     }
 
-    $slug = cuenta_plantel_slug_desde($pdo, $idPlantel);
-    $username = cuenta_username_alumno_login($nc, $slug);
-    $email = cuenta_email_alumno($nc, $slug !== '' ? $slug : null, $pdo);
+    $username = cuenta_username_alumno_login($nc, '', $al, $pdo);
+    $email = cuenta_email_alumno($nc, null, $pdo, $al);
     $nombre = trim((string) ($al['nombres'] ?? ''));
     $apellido = trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? '')));
 
-    // Si aún existe el correo legacy NC@, renombrar a letra+NC@ antes de crear.
-    $emailActualAlumno = strtolower(trim((string) ($al['email'] ?? '')));
-    $dominio = function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx';
-    $ncToken = function_exists('cuenta_nc_sin_letra_login') ? cuenta_nc_sin_letra_login($nc) : preg_replace('/\D+/', '', $nc);
-    $legacyCandidates = array_values(array_unique(array_filter([
-        $emailActualAlumno,
-        function_exists('cuenta_email_alumno') ? strtolower(cuenta_email_alumno($nc)) : '',
-        $ncToken !== '' ? strtolower($ncToken) . '@' . $dominio : '',
-        strtolower($nc) . '@' . $dominio,
-    ])));
+    // Renombrar correos legacy (NC@, gNC@, etc.) → apellido+nc@.
+    $legacyCandidates = cuenta_emails_legacy_alumno($al, (string) ($al['email'] ?? ''));
     if (
         function_exists('google_enabled') && google_enabled()
         && function_exists('google_usuario_existe')

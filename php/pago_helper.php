@@ -1991,14 +1991,14 @@ function pago_ticket_accesos_inscripcion(PDO $pdo, int $idAlumno, int $idPlantel
     $correo = strtolower(trim((string) ($al['email'] ?? '')));
     if ($correo === '' && $numeroControl !== '') {
         $correo = function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($numeroControl, $slug !== '' ? $slug : null, $pdo)
+            ? cuenta_email_alumno($numeroControl, null, $pdo, $al)
             : strtolower($numeroControl) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
     }
     $dominio = function_exists('cuenta_dominio_email')
         ? cuenta_dominio_email()
         : (defined('GOOGLE_WORKSPACE_DOMAIN') ? (string) GOOGLE_WORKSPACE_DOMAIN : INSTITUTIONAL_EMAIL_DOMAIN);
-    $loginEsperado = ($numeroControl !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login'))
-        ? cuenta_username_alumno_login($numeroControl, $slug)
+    $loginEsperado = ($numeroControl !== '' && function_exists('cuenta_username_alumno_login'))
+        ? cuenta_username_alumno_login($numeroControl, $slug, $al, $pdo)
         : $numeroControl;
     $hayUser = trim((string) ($al['hay_username'] ?? '')) ?: $loginEsperado;
     $moodleUser = $loginEsperado;
