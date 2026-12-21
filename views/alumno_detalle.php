@@ -110,7 +110,7 @@ try {
 }
 $gruposTodosList = [];
 try {
-    $gruposTodos = $pdo->prepare('SELECT g.id_grupo, g.clave, e.nombre AS esp FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad WHERE g.id_plantel = ? ORDER BY g.clave');
+    $gruposTodos = $pdo->prepare('SELECT g.id_grupo, g.clave, g.clave_anterior, e.nombre AS esp FROM grupos g LEFT JOIN especialidades e ON e.id_especialidad = g.id_especialidad WHERE g.id_plantel = ? ORDER BY g.clave');
     $gruposTodos->execute([$idPlantel]);
     $gruposTodosList = $gruposTodos->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
@@ -238,7 +238,7 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           Sin grupos activos
         <?php else: ?>
           <?php foreach ($gruposActivos as $g): ?>
-            · <?php echo htmlspecialchars($g['clave']); ?><?php if (!empty($g['especialidad_nombre'])): ?> (<?php echo htmlspecialchars($g['especialidad_nombre']); ?>)<?php endif; ?><br>
+            · <?php echo function_exists('grupo_clave_html') ? grupo_clave_html($g) : htmlspecialchars($g['clave']); ?><?php if (!empty($g['especialidad_nombre'])): ?> · <?php echo htmlspecialchars($g['especialidad_nombre']); ?><?php endif; ?><br>
           <?php endforeach; ?>
         <?php endif; ?>
       </div>
@@ -656,7 +656,11 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
           $opcionesCambio = alumno_grupos_para_cambio($pdo, $id, $idGrupoAct, $idPlantel);
         ?>
         <div class="alumno-grupo-accion-card" style="margin-bottom:14px; padding:12px; background:#fff; border-radius:8px; border:1px solid #eee;">
-          <strong><?php echo htmlspecialchars($gAct['clave']); ?></strong>
+          <strong><?php
+            echo htmlspecialchars(
+                function_exists('grupo_clave_etiqueta') ? grupo_clave_etiqueta($gAct) : (string) $gAct['clave']
+            );
+          ?></strong>
           <?php if (!empty($gAct['especialidad_nombre'])): ?>
             · <?php echo htmlspecialchars($gAct['especialidad_nombre']); ?>
           <?php endif; ?>
@@ -668,7 +672,10 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
                 <option value="">— Elegir nuevo horario —</option>
                 <?php foreach ($opcionesCambio as $og): ?>
                 <option value="<?php echo (int) $og['id_grupo']; ?>">
-                  <?php echo htmlspecialchars($og['clave'] . ($og['profesor'] ? ' · ' . trim($og['profesor']) : '')); ?>
+                  <?php
+                    $lblOg = function_exists('grupo_clave_etiqueta') ? grupo_clave_etiqueta($og) : (string) $og['clave'];
+                    echo htmlspecialchars($lblOg . ($og['profesor'] ? ' · ' . trim($og['profesor']) : ''));
+                  ?>
                 </option>
                 <?php endforeach; ?>
               </select>
@@ -856,7 +863,7 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
         <tbody>
           <?php foreach ($gruposHist as $g): ?>
             <tr>
-              <td><?php echo htmlspecialchars($g['clave']); ?></td>
+              <td><?php echo function_exists('grupo_clave_html') ? grupo_clave_html($g) : htmlspecialchars($g['clave']); ?></td>
               <td><?php echo htmlspecialchars($g['especialidad_nombre'] ?? '—'); ?></td>
               <td><?php echo htmlspecialchars($g['fecha_inicio']); ?></td>
               <td><?php echo $g['fecha_baja'] ? htmlspecialchars($g['fecha_baja']) : '—'; ?></td>
@@ -906,7 +913,10 @@ $suspApiAlumno = hay_asset_url('php/usuario_suspension_api.php');
     <select id="esp-nueva-grupo" style="width:100%; padding:8px; margin-bottom:12px;">
       <option value="">— Sin grupo —</option>
       <?php foreach ($gruposTodosList as $g): ?>
-        <option value="<?php echo (int)$g['id_grupo']; ?>"><?php echo htmlspecialchars($g['clave'] . ($g['esp'] ? ' (' . $g['esp'] . ')' : '')); ?></option>
+        <option value="<?php echo (int)$g['id_grupo']; ?>"><?php
+          $lblG = function_exists('grupo_clave_etiqueta') ? grupo_clave_etiqueta($g) : (string) $g['clave'];
+          echo htmlspecialchars($lblG . ($g['esp'] ? ' · ' . $g['esp'] : ''));
+        ?></option>
       <?php endforeach; ?>
     </select>
     <div class="catalog-modal__actions">

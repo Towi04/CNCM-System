@@ -89,6 +89,8 @@ function alumno_ensure_schema(PDO $pdo): void
     foreach ($cols as $col => $def) {
         plantel_ensure_column($pdo, 'alumnos', $col, $def, 'id_alumno');
     }
+    // dual | solo_ingles | solo_computacion | '' — copiado desde pre-registro KIDS
+    plantel_ensure_column($pdo, 'alumnos', 'inscripcion_kids_modo', "VARCHAR(20) NOT NULL DEFAULT ''", 'id_especialidad');
 
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS alumno_grupos (
@@ -593,7 +595,7 @@ function alumno_grupos_historial(PDO $pdo, int $idAlumno): array
     alumno_ensure_schema($pdo);
     try {
         $stmt = $pdo->prepare(
-            'SELECT ag.*, g.clave, g.fecha_inicio, g.id_especialidad,
+            'SELECT ag.*, g.clave, g.clave_anterior, g.fecha_inicio, g.id_especialidad,
                     e.nombre AS especialidad_nombre, e.clave AS especialidad_clave
              FROM alumno_grupos ag
              INNER JOIN grupos g ON g.id_grupo = ag.id_grupo
@@ -605,7 +607,7 @@ function alumno_grupos_historial(PDO $pdo, int $idAlumno): array
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         $stmt = $pdo->prepare(
-            'SELECT ag.*, g.clave, g.fecha_inicio, g.id_especialidad,
+            'SELECT ag.*, g.clave, g.clave_anterior, g.fecha_inicio, g.id_especialidad,
                     e.nombre AS especialidad_nombre, e.clave AS especialidad_clave
              FROM alumno_grupos ag
              INNER JOIN grupos g ON g.id_grupo = ag.id_grupo

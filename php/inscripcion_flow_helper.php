@@ -352,7 +352,7 @@ function inscripcion_grupos_disponibles(PDO $pdo, int $idAlumno, int $idEspecial
     }
 
     $st = $pdo->prepare(
-        'SELECT g.id_grupo, g.clave, g.fecha_inicio, g.id_fase_actual, g.es_personalizado,
+        'SELECT g.id_grupo, g.clave, g.clave_anterior, g.fecha_inicio, g.id_fase_actual, g.es_personalizado,
                 g.personalizado_costo_acordado, g.personalizado_descripcion,
                 f.clave_fase, f.nombre_fase, e.nombre AS esp_nombre,
                 COALESCE(e.es_plantilla_personalizado, 0) AS es_plantilla_personalizado
@@ -425,6 +425,23 @@ function inscripcion_grupos_disponibles(PDO $pdo, int $idAlumno, int $idEspecial
         }
         $personalizados[] = $g;
     }
+
+    $anotarEtiqueta = static function (array $lista): array {
+        foreach ($lista as &$g) {
+            $g['etiqueta'] = function_exists('grupo_clave_etiqueta')
+                ? grupo_clave_etiqueta($g)
+                : (string) ($g['clave'] ?? '');
+        }
+        unset($g);
+
+        return $lista;
+    };
+    $proximos = $anotarEtiqueta($proximos);
+    $enCurso = $anotarEtiqueta($enCurso);
+    $porComenzar = $anotarEtiqueta($porComenzar);
+    $ubicacion = $anotarEtiqueta($ubicacion);
+    $otros = $anotarEtiqueta($otros);
+    $personalizados = $anotarEtiqueta($personalizados);
 
     return [
         'proximos' => $proximos,
@@ -595,6 +612,37 @@ function inscripcion_resolver_grupo_personalizado(
 }
 
 /**
+ * Enriquece el resumen del asistente cuando el pre-registro es KIDS dual.
+ *
+ * @param array<string,mixed> $res
+ * @param array<string,mixed> $pr
+ * @return array<string,mixed>
+ */
+function inscripcion_flow_aplicar_meta_kids_prereg(PDO $pdo, array $res, array $pr): array
+{
+    $modo = trim((string) ($pr['inscripcion_kids_modo'] ?? ''));
+    if ($modo === '') {
+        return $res;
+    }
+    $res['inscripcion_kids_modo'] = $modo;
+    if ($modo === 'dual') {
+        $res['especialidad'] = 'KIDS — Inglés + Computación infantil';
+        if (function_exists('combo_listar_para_inscripcion')) {
+            foreach (combo_listar_para_inscripcion($pdo) as $regla) {
+                $claves = strtoupper((string) ($regla['claves_combo'] ?? ''));
+                if (str_contains($claves, 'ING-K') && str_contains($claves, 'COMP-K')) {
+                    $res['id_regla_sugerida'] = (int) ($regla['id_regla'] ?? 0);
+                    $res['regla_descuento'] = (string) ($regla['nombre'] ?? 'Infantil — Inglés + Computación');
+                    break;
+                }
+            }
+        }
+    }
+
+    return $res;
+}
+
+/**
  * Crea o reutiliza alumno desde pre-registro sin marcar prospecto como inscrito.
  *
  * @return array<string, mixed>
@@ -630,7 +678,7 @@ function inscripcion_flow_iniciar_desde_prereg(PDO $pdo, int $idPreregistro, int
             $res = array_merge($res, inscripcion_asistente_meta_autorizacion());
         }
 
-        return $res;
+        return inscripcion_flow_aplicar_meta_kids_prereg($pdo, $res, $pr);
     }
 
     $ins = alumno_inscribir_desde_preregistro($pdo, $idPreregistro, false);
@@ -648,7 +696,7 @@ function inscripcion_flow_iniciar_desde_prereg(PDO $pdo, int $idPreregistro, int
         $res = array_merge($res, inscripcion_asistente_meta_autorizacion());
     }
 
-    return $res;
+    return inscripcion_flow_aplicar_meta_kids_prereg($pdo, $res, $pr);
 }
 
 /**

@@ -86,6 +86,13 @@ try {
     }
 }
 
+$kidsEspIds = function_exists('preregistro_ids_especialidad_kids')
+    ? preregistro_ids_especialidad_kids($pdo)
+    : ['ingles' => 0, 'computacion' => 0];
+$mostrarOpcionKidsDual = (int) ($kidsEspIds['ingles'] ?? 0) > 0 && (int) ($kidsEspIds['computacion'] ?? 0) > 0;
+$modoKidsPrereg = trim((string) ($row['inscripcion_kids_modo'] ?? ''));
+$seleccionarKidsDual = $modoKidsPrereg === 'dual';
+
 $r = $row ?: [];
 if (!$row) {
     foreach (['nombres', 'apellido_paterno', 'apellido_materno', 'telefono', 'email', 'observaciones'] as $k) {
@@ -126,7 +133,8 @@ $gradoActual = $r['grado_estudios'] ?? '';
 
   <div id="prereg-saving-overlay" class="prereg-saving-overlay" style="display:none;" aria-live="polite">
     <div class="prereg-saving-overlay__box">
-      <i class="fas fa-spinner fa-spin"></i> Guardando pre-registro…
+      <i class="fas fa-spinner fa-spin prereg-saving-icon"></i>
+      <span class="prereg-saving-text">Guardando pre-registro…</span>
     </div>
   </div>
 
@@ -446,12 +454,54 @@ $gradoActual = $r['grado_estudios'] ?? '';
 
             <option value="">SELECCIONA UNA ESPECIALIDAD</option>
 
+            <?php if (!empty($mostrarOpcionKidsDual)):
+              $espIng = null;
+              $espComp = null;
+              foreach ($especialidades as $ex) {
+                  if ((int) $ex['id_especialidad'] === (int) $kidsEspIds['ingles']) {
+                      $espIng = $ex;
+                  }
+                  if ((int) $ex['id_especialidad'] === (int) $kidsEspIds['computacion']) {
+                      $espComp = $ex;
+                  }
+              }
+              $edadMinKids = null;
+              $edadMaxKids = null;
+              foreach ([$espIng, $espComp] as $ek) {
+                  if (!$ek) {
+                      continue;
+                  }
+                  if (isset($ek['edad_min']) && $ek['edad_min'] !== '' && $ek['edad_min'] !== null) {
+                      $edadMinKids = $edadMinKids === null ? (int) $ek['edad_min'] : min($edadMinKids, (int) $ek['edad_min']);
+                  }
+                  if (isset($ek['edad_max']) && $ek['edad_max'] !== '' && $ek['edad_max'] !== null) {
+                      $edadMaxKids = $edadMaxKids === null ? (int) $ek['edad_max'] : max($edadMaxKids, (int) $ek['edad_max']);
+                  }
+              }
+              $edadTxtKids = catalog_edad_rango_texto($edadMinKids, $edadMaxKids);
+              $abiertaKids = (int) ($espIng['inscripcion_abierta'] ?? 1) && (int) ($espComp['inscripcion_abierta'] ?? 1);
+            ?>
+              <option value="kids_dual"
+                data-abierta="<?php echo $abiertaKids ? 1 : 0; ?>"
+                data-kids-dual="1"
+                data-edad-min="<?php echo htmlspecialchars((string) ($edadMinKids ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+                data-edad-max="<?php echo htmlspecialchars((string) ($edadMaxKids ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
+                data-edad-texto="<?php echo htmlspecialchars($edadTxtKids, ENT_QUOTES, 'UTF-8'); ?>"
+                data-colegiatura="Inglés infantil + Computación infantil (paquete KIDS)"
+                <?php echo !empty($seleccionarKidsDual) ? ' selected' : ''; ?>>
+                KIDS — Inglés + Computación infantil
+                <?php if (!$abiertaKids): ?> (inscripción próximamente)<?php endif; ?>
+              </option>
+            <?php endif; ?>
+
             <?php foreach ($especialidades as $e):
               $edadTxt = catalog_edad_rango_texto(
                   isset($e['edad_min']) && $e['edad_min'] !== '' ? (int) $e['edad_min'] : null,
                   isset($e['edad_max']) && $e['edad_max'] !== '' ? (int) $e['edad_max'] : null
               );
               $colegTxt = catalog_colegiatura_resumen($e);
+              $selEsp = empty($seleccionarKidsDual)
+                  && (int) ($r['id_especialidad'] ?? 0) === (int) $e['id_especialidad'];
             ?>
               <option value="<?php echo (int)$e['id_especialidad']; ?>"
                 data-abierta="<?php echo (int)$e['inscripcion_abierta']; ?>"
@@ -459,13 +509,19 @@ $gradoActual = $r['grado_estudios'] ?? '';
                 data-edad-max="<?php echo htmlspecialchars((string)($e['edad_max'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
                 data-edad-texto="<?php echo htmlspecialchars($edadTxt, ENT_QUOTES, 'UTF-8'); ?>"
                 data-colegiatura="<?php echo htmlspecialchars($colegTxt, ENT_QUOTES, 'UTF-8'); ?>"
-                <?php echo (int)($r['id_especialidad'] ?? 0) === (int)$e['id_especialidad'] ? ' selected' : ''; ?>>
+                <?php echo $selEsp ? ' selected' : ''; ?>>
                 <?php echo htmlspecialchars($e['nombre']); ?>
                 <?php if (!(int)$e['inscripcion_abierta']): ?> (inscripción próximamente)<?php endif; ?>
               </option>
             <?php endforeach; ?>
 
           </select>
+          <?php if (!empty($mostrarOpcionKidsDual)): ?>
+            <p class="prereg-aviso-inline" style="font-size:0.82rem; color:#666; margin-top:4px;">
+              Para la mayoría de niños use <strong>KIDS — Inglés + Computación infantil</strong>.
+              Las opciones individuales quedan si solo tomará una materia.
+            </p>
+          <?php endif; ?>
 
           <p id="aviso-curso-cerrado" class="prereg-aviso-inline" style="display:none;">
 
@@ -1151,15 +1207,44 @@ $gradoActual = $r['grado_estudios'] ?? '';
       if (data.status === 'ok') {
         const hidId = form.querySelector('input[name="id_preregistro"]');
         if (hidId && data.id_preregistro) hidId.value = String(data.id_preregistro);
-        if (data.seccion) {
-          if (data.params) {
-            cargarSeccion(data.seccion, data.params);
-          } else {
-            const p = new URLSearchParams();
-            p.set('ok', '1');
-            cargarSeccion(data.seccion, p);
-          }
+        // Éxito: no reactivar el botón (evita doble registro mientras navega).
+        if (btnGuardar) {
+          btnGuardar.disabled = true;
+          btnGuardar.innerHTML = '<i class="fas fa-check"></i> Guardado';
         }
+        if (overlay) {
+          overlay.style.display = 'flex';
+          const icon = overlay.querySelector('.prereg-saving-icon');
+          if (icon) {
+            icon.className = 'fas fa-check-circle prereg-saving-icon';
+            icon.style.color = '#2e7d32';
+          }
+          const t = overlay.querySelector('.prereg-saving-text');
+          if (t) t.textContent = data.message || 'Pre-registro guardado con éxito';
+        }
+        const p = new URLSearchParams();
+        if (data.params && typeof data.params === 'object' && !(data.params instanceof URLSearchParams)) {
+          Object.keys(data.params).forEach((k) => p.set(k, String(data.params[k])));
+        } else if (typeof data.params === 'string') {
+          new URLSearchParams(data.params).forEach((v, k) => p.set(k, v));
+        }
+        p.set('ok', '1');
+        if (data.id_preregistro) p.set('id_preregistro', String(data.id_preregistro));
+        if (data.message) p.set('msg', data.message);
+        if (data.duplicado_evitado) p.set('dup', '1');
+        const dest = data.seccion || 'pre_registro_alumnos';
+        setTimeout(() => {
+          if (typeof cargarSeccion === 'function') cargarSeccion(dest, p);
+        }, 400);
+        return;
+      }
+
+      // Error de negocio: permitir reintento
+      guardando = false;
+      if (overlay) overlay.style.display = 'none';
+      if (btnGuardar) {
+        btnGuardar.disabled = false;
+        if (btnGuardar.dataset.labelOriginal) btnGuardar.innerHTML = btnGuardar.dataset.labelOriginal;
       }
 
     } catch (err) {
@@ -1173,8 +1258,6 @@ $gradoActual = $r['grado_estudios'] ?? '';
         msg.textContent = err.message || 'Error al guardar';
 
       }
-
-    } finally {
 
       guardando = false;
 
