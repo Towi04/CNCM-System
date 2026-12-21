@@ -343,6 +343,37 @@ function cuenta_externa_preparar_alumno(PDO $pdo, int $idAlumno, int $idPlantel)
     $nombre = trim((string) ($al['nombres'] ?? ''));
     $apellido = trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? '')));
 
+    // Si aún existe el correo legacy NC@, renombrar a letra+NC@ antes de crear.
+    $emailActualAlumno = strtolower(trim((string) ($al['email'] ?? '')));
+    $dominio = function_exists('cuenta_dominio_email') ? cuenta_dominio_email() : 'cncm.edu.mx';
+    $ncToken = function_exists('cuenta_nc_sin_letra_login') ? cuenta_nc_sin_letra_login($nc) : preg_replace('/\D+/', '', $nc);
+    $legacyCandidates = array_values(array_unique(array_filter([
+        $emailActualAlumno,
+        function_exists('cuenta_email_alumno') ? strtolower(cuenta_email_alumno($nc)) : '',
+        $ncToken !== '' ? strtolower($ncToken) . '@' . $dominio : '',
+        strtolower($nc) . '@' . $dominio,
+    ])));
+    if (
+        function_exists('google_enabled') && google_enabled()
+        && function_exists('google_usuario_existe')
+        && function_exists('google_renombrar_usuario')
+    ) {
+        foreach ($legacyCandidates as $emailViejo) {
+            $emailViejo = strtolower(trim((string) $emailViejo));
+            if ($emailViejo === '' || $emailViejo === strtolower($email)) {
+                continue;
+            }
+            $ex = google_usuario_existe($emailViejo);
+            if (empty($ex['ok']) || empty($ex['existe'])) {
+                continue;
+            }
+            $ren = google_renombrar_usuario($emailViejo, $email);
+            if (!empty($ren['ok'])) {
+                break;
+            }
+        }
+    }
+
     $google = cuenta_google_asegurar($nombre, $apellido, $email, false);
     if (empty($google['ok'])) {
         return $google;

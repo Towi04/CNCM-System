@@ -330,35 +330,49 @@ function cuenta_digital_aplicar_login_plantel(
             $ncToken !== '' ? (strtolower($ncToken) . '@' . $dominio) : '',
             strtolower($nc) . '@' . $dominio,
         ])));
-        $renamed = false;
-        foreach ($emailViejoCandidates as $emailViejo) {
-            $emailViejo = strtolower(trim((string) $emailViejo));
-            if ($emailViejo === '' || $emailViejo === strtolower($emailNuevo)) {
-                continue;
-            }
-            if (!function_exists('google_usuario_existe')) {
-                break;
-            }
-            $ex = google_usuario_existe($emailViejo);
-            if (empty($ex['ok']) || empty($ex['existe'])) {
-                continue;
-            }
-            if (function_exists('google_renombrar_usuario')) {
-                $google = google_renombrar_usuario($emailViejo, $emailNuevo);
-                $renamed = !empty($google['ok']);
-                break;
+        $destinoOk = false;
+        if (function_exists('google_usuario_existe')) {
+            $exDest = google_usuario_existe($emailNuevo);
+            if (!empty($exDest['ok']) && !empty($exDest['existe'])) {
+                $google = ['ok' => true, 'message' => 'Google destino ya existe', 'email' => $emailNuevo];
+                $destinoOk = true;
             }
         }
-        if (!$renamed && function_exists('cuenta_google_asegurar')) {
-            $stN = $pdo->prepare('SELECT nombres, apellido_paterno, apellido_materno FROM alumnos WHERE id_alumno = ? LIMIT 1');
-            $stN->execute([$idAlumno]);
-            $nom = $stN->fetch(PDO::FETCH_ASSOC) ?: [];
-            $google = cuenta_google_asegurar(
-                trim((string) ($nom['nombres'] ?? '')),
-                trim((string) (($nom['apellido_paterno'] ?? '') . ' ' . ($nom['apellido_materno'] ?? ''))),
-                $emailNuevo,
-                false
-            );
+        if (!$destinoOk) {
+            $renamed = false;
+            foreach ($emailViejoCandidates as $emailViejo) {
+                $emailViejo = strtolower(trim((string) $emailViejo));
+                if ($emailViejo === '' || $emailViejo === strtolower($emailNuevo)) {
+                    continue;
+                }
+                if (!function_exists('google_usuario_existe')) {
+                    break;
+                }
+                $ex = google_usuario_existe($emailViejo);
+                if (empty($ex['ok']) || empty($ex['existe'])) {
+                    continue;
+                }
+                if (!function_exists('google_renombrar_usuario')) {
+                    break;
+                }
+                $google = google_renombrar_usuario($emailViejo, $emailNuevo);
+                if (!empty($google['ok'])) {
+                    $renamed = true;
+                    break;
+                }
+                // Seguir con otros candidatos legacy; no cortar en el primer fallo.
+            }
+            if (!$renamed && function_exists('cuenta_google_asegurar')) {
+                $stN = $pdo->prepare('SELECT nombres, apellido_paterno, apellido_materno FROM alumnos WHERE id_alumno = ? LIMIT 1');
+                $stN->execute([$idAlumno]);
+                $nom = $stN->fetch(PDO::FETCH_ASSOC) ?: [];
+                $google = cuenta_google_asegurar(
+                    trim((string) ($nom['nombres'] ?? '')),
+                    trim((string) (($nom['apellido_paterno'] ?? '') . ' ' . ($nom['apellido_materno'] ?? ''))),
+                    $emailNuevo,
+                    false
+                );
+            }
         }
     }
     $detalle['google'] = $google;
