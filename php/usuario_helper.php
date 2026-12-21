@@ -102,11 +102,8 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
         return ['ok' => false, 'message' => 'El alumno no tiene número de control'];
     }
 
-    $slug = function_exists('cuenta_plantel_slug_desde')
-        ? cuenta_plantel_slug_desde($pdo, $idPlantel)
-        : '';
     $username = function_exists('cuenta_username_alumno_login')
-        ? cuenta_username_alumno_login($nc, $slug)
+        ? cuenta_username_alumno_login($nc, '', $al, $pdo)
         : $nc;
 
     if (function_exists('cuenta_externa_preparar_alumno')) {
@@ -129,7 +126,7 @@ function usuario_crear_cuenta_alumno(PDO $pdo, int $idAlumno, int $idPlantel): a
 
     if (!isset($emailInst)) {
         $emailInst = function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($nc, $slug !== '' ? $slug : null, $pdo)
+            ? cuenta_email_alumno($nc, null, $pdo, $al)
             : (strtolower($username) . '@' . INSTITUTIONAL_EMAIL_DOMAIN);
     }
 

@@ -1,10 +1,10 @@
 <?php
 /**
- * Aplica letra de plantel a logins de alumnos (HAY + Moodle + Google).
+ * Aplica login apellido_paterno+NC a alumnos (HAY + Moodle + Google).
  * No modifica numero_control.
  *
- * Incluye alumnos SIN cuenta HAY si tienen moodle_user_id o email institucional
- * legacy (NC@dominio): crea HAY con prefijo y renombra Moodle/Google.
+ * Migra legacy NC@ / gNC@ (letra plantel) → tovar1234 (o tovars1234 si hay choque).
+ * Incluye alumnos sin HAY con moodle_user_id o email institucional legacy.
  *
  * Uso:
  *   php scripts/cuentas_prefijo_plantel.php --slug=guerrero --dry-run

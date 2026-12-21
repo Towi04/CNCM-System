@@ -845,7 +845,8 @@
     if (!confirm(
       '¿Crear/actualizar cuentas de lo ya mapeado (alumnos y staff)?\n\n' +
       'Alumnos: login HAY + Google Workspace + Moodle\n' +
-      '(usuario/correo con letra de plantel: g/c/s/f + número de control).\n\n' +
+      '(usuario/correo = apellido paterno + número de control, ej. tovar1234).\n' +
+      'Si ya existe, se agrega la 1ª letra del apellido materno.\n\n' +
       'Prioriza alumnos sin cuenta HAY. Puede ejecutarlo varias veces (lotes).\n' +
       'Hágalo solo cuando haya revisado que los alumnos importados están correctos.'
     )) return;

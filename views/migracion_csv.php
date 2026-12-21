@@ -154,8 +154,9 @@ if (function_exists('plantel_list')) {
     <p style="margin:0 0 8px; color:#777;">
       La importación de alumnos <strong>no</strong> crea Google Workspace ni Moodle:
       solo ficha HAY + vínculo a grupo. Cuando confirme que todo está bien, use
-      <em>Re-provisionar mapeados</em> (login HAY + Google + Moodle con letra de plantel
-      + número de control, p. ej. <code>g1234</code>). Puede repetirse en lotes si hay muchos.
+      <em>Re-provisionar mapeados</em> (login HAY + Google + Moodle =
+      apellido paterno + número de control, p. ej. <code>tovar1234</code>; si choca,
+      1ª letra del materno). Puede repetirse en lotes si hay muchos.
     </p>
     <p style="margin:0 0 8px; color:#777;">
       <strong>Pagos:</strong> plantel HAY activo + sucursal legado en el desplegable + NCs
