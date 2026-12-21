@@ -47,7 +47,7 @@ function cuenta_alumno_estado(PDO $pdo, int $idAlumno, int $idPlantel): array
     $emailGuardado = strtolower(trim((string) ($al['email'] ?? '')));
     $emailInst = $emailGuardado !== '' ? $emailGuardado : (
         $nc !== '' && function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($nc, $slug !== '' ? $slug : null, $pdo)
+            ? cuenta_email_alumno($nc, null, $pdo, $al)
             : ($nc !== '' ? strtolower($nc) . '@' . INSTITUTIONAL_EMAIL_DOMAIN : '')
     );
 
@@ -150,8 +150,8 @@ function cuenta_alumno_estado(PDO $pdo, int $idAlumno, int $idPlantel): array
             'activo' => $idUsuario > 0 && $hayUser,
             'id_usuario' => $idUsuario > 0 ? $idUsuario : null,
             'username' => $hayUser['username'] ?? (
-                ($nc !== '' && $slug !== '' && function_exists('cuenta_username_alumno_login'))
-                    ? cuenta_username_alumno_login($nc, $slug)
+                ($nc !== '' && function_exists('cuenta_username_alumno_login'))
+                    ? cuenta_username_alumno_login($nc, $slug, $al, $pdo)
                     : ($nc !== '' ? $nc : null)
             ),
             'email' => $hayUser['email'] ?? $emailInst,
@@ -224,9 +224,8 @@ function cuenta_alumno_provisionar(PDO $pdo, int $idAlumno, int $idPlantel, stri
         if (!function_exists('cuenta_google_asegurar')) {
             return ['ok' => false, 'message' => 'Google no configurado'];
         }
-        $slugG = function_exists('cuenta_plantel_slug_desde') ? cuenta_plantel_slug_desde($pdo, $idPlantel) : '';
         $email = function_exists('cuenta_email_alumno')
-            ? cuenta_email_alumno($nc, $slugG !== '' ? $slugG : null, $pdo)
+            ? cuenta_email_alumno($nc, null, $pdo, $al)
             : strtolower($nc) . '@' . INSTITUTIONAL_EMAIL_DOMAIN;
         $nombre = trim((string) ($al['nombres'] ?? ''));
         $apellido = trim((string) (($al['apellido_paterno'] ?? '') . ' ' . ($al['apellido_materno'] ?? '')));
@@ -311,7 +310,7 @@ function cuenta_alumno_reset_password(PDO $pdo, int $idAlumno, int $idPlantel, s
     if ($servicio === 'all' || $servicio === 'google') {
         $email = strtolower(trim((string) ($al['email'] ?? '')));
         if ($email === '' && $nc !== '' && function_exists('cuenta_email_alumno')) {
-            $email = cuenta_email_alumno($nc, $slugReset !== '' ? $slugReset : null, $pdo);
+            $email = cuenta_email_alumno($nc, null, $pdo, $al);
         }
         if ($email === '' || !function_exists('google_reset_password')) {
             $resultados['google'] = ['ok' => false, 'message' => 'Google no disponible o sin correo'];
@@ -334,8 +333,8 @@ function cuenta_alumno_reset_password(PDO $pdo, int $idAlumno, int $idPlantel, s
                 $payload = moodle_user_payload_from_alumno($al);
                 $username = (string) ($payload['username'] ?? '');
             }
-            if ($username === '' && $slugReset !== '' && function_exists('cuenta_username_alumno_login')) {
-                $username = cuenta_username_alumno_login($nc, $slugReset);
+            if ($username === '' && function_exists('cuenta_username_alumno_login')) {
+                $username = cuenta_username_alumno_login($nc, $slugReset, $al, $pdo);
             }
             if ($username === '') {
                 $username = moodle_sanitize_username($nc);
